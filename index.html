@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f766e">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Bolsillo">
+  <meta name="format-detection" content="telephone=no">
+  <title>Bolsillo</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <button class="icon-btn" id="prevMonth" aria-label="Mes anterior">‹</button>
+    <div class="month-title">
+      <span id="monthLabel">—</span>
+      <span class="sync-dot" id="syncDot" title="Estado de sincronización"></span>
+    </div>
+    <button class="icon-btn" id="nextMonth" aria-label="Mes siguiente">›</button>
+  </header>
+
+  <main>
+    <!-- RESUMEN -->
+    <section class="view active" id="view-resumen">
+      <div class="card hero">
+        <div class="hero-label">Balance del mes</div>
+        <div class="hero-amount" id="sumBalance">$0,00</div>
+        <div class="hero-row">
+          <div><span class="dot in"></span>Ingresos <b id="sumIngresos">$0</b></div>
+          <div><span class="dot out"></span>Gastos <b id="sumGastos">$0</b></div>
+        </div>
+      </div>
+
+      <div class="card" id="budgetCard">
+        <div class="card-head">
+          <h2>Presupuesto</h2>
+          <span class="muted" id="budgetLeft"></span>
+        </div>
+        <div class="bar big"><div class="fill" id="budgetFill"></div><div class="today-mark" id="todayMark"></div></div>
+        <p class="insight" id="insight"></p>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>Gastos por categoría</h2><span class="muted" id="vsLastMonth"></span></div>
+        <div class="donut-wrap">
+          <svg id="donut" viewBox="0 0 42 42" class="donut" aria-hidden="true"></svg>
+          <div class="donut-center"><div class="muted small">Gastado</div><div id="donutTotal">$0</div></div>
+        </div>
+        <ul class="cat-list" id="catList"></ul>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>Últimos movimientos</h2><button class="link" data-go="movs">Ver todos</button></div>
+        <ul class="mov-list" id="recentList"></ul>
+      </div>
+    </section>
+
+    <!-- MOVIMIENTOS -->
+    <section class="view" id="view-movs">
+      <div class="search-row">
+        <input type="search" id="search" placeholder="Buscar descripción, categoría o monto" autocomplete="off">
+      </div>
+      <div class="chips" id="typeFilter">
+        <button class="chip active" data-f="todos">Todos</button>
+        <button class="chip" data-f="gasto">Gastos</button>
+        <button class="chip" data-f="ingreso">Ingresos</button>
+        <button class="chip" data-f="sinfoto">Sin comprobante</button>
+      </div>
+      <div id="movGroups"></div>
+    </section>
+
+    <!-- PRESUPUESTOS / CATEGORÍAS -->
+    <section class="view" id="view-cats">
+      <div class="card">
+        <div class="card-head"><h2>Presupuesto mensual por categoría</h2></div>
+        <p class="muted small">Deja en blanco las categorías sin límite. El total se usa en el resumen.</p>
+        <ul class="edit-cats" id="editCats"></ul>
+        <div class="add-cat">
+          <input id="newCatEmoji" class="emoji-input" maxlength="4" placeholder="🙂" aria-label="Emoji">
+          <input id="newCatName" placeholder="Nueva categoría" aria-label="Nombre">
+          <select id="newCatType" aria-label="Tipo"><option value="gasto">Gasto</option><option value="ingreso">Ingreso</option></select>
+          <button class="btn small" id="addCat">Agregar</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- AJUSTES -->
+    <section class="view" id="view-ajustes">
+      <div class="card">
+        <div class="card-head"><h2>Sincronizar con Google Sheets</h2><span class="muted small" id="syncState"></span></div>
+        <label class="field">URL de la app web (Apps Script)
+          <input id="cfgUrl" type="url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off" autocapitalize="off" spellcheck="false">
+        </label>
+        <label class="field">Clave (token)
+          <input id="cfgToken" type="password" placeholder="La clave que te dio la función setup()" autocomplete="off" autocapitalize="off" spellcheck="false">
+        </label>
+        <div class="btn-row">
+          <button class="btn" id="saveSync">Guardar y sincronizar</button>
+        </div>
+        <p class="muted small" id="syncInfo"></p>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>Pegar movimientos</h2></div>
+        <p class="muted small">Para registrar lo que Claude te prepara desde tus comprobantes. Una línea por movimiento:<br><code>fecha; tipo; monto; categoría; descripción; método</code></p>
+        <textarea id="pasteBox" rows="4" placeholder="2026-12-12; gasto; 12.50; Alimentación; Almuerzo; Transferencia"></textarea>
+        <div class="btn-row">
+          <button class="btn ghost" id="pasteClipboard">Pegar del portapapeles</button>
+          <button class="btn" id="pastePreview">Revisar</button>
+        </div>
+        <ul class="mov-list" id="pasteList"></ul>
+        <button class="btn hidden" id="pasteConfirm">Agregar</button>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>Respaldo</h2></div>
+        <p class="muted small">Tus datos viven en este iPhone. Exporta un respaldo de vez en cuando, sobre todo si no usas la sincronización.</p>
+        <div class="btn-row wrap">
+          <button class="btn ghost" id="exportCsv">Exportar CSV</button>
+          <button class="btn ghost" id="exportJson">Respaldo completo (JSON)</button>
+          <label class="btn ghost file-btn">Restaurar respaldo<input type="file" id="importJson" accept=".json,application/json"></label>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>Moneda y formato</h2></div>
+        <p class="muted small">Dólares (USD), formato de Ecuador. Versión <span id="appVersion"></span>.</p>
+      </div>
+    </section>
+  </main>
+
+  <!-- Botón flotante -->
+  <button class="fab" id="fab" aria-label="Nuevo movimiento">+</button>
+
+  <!-- Barra inferior -->
+  <nav class="tabbar">
+    <button class="tab active" data-go="resumen"><span>📊</span>Resumen</button>
+    <button class="tab" data-go="movs"><span>🧾</span>Movimientos</button>
+    <button class="tab" data-go="cats"><span>🎯</span>Presupuesto</button>
+    <button class="tab" data-go="ajustes"><span>⚙️</span>Ajustes</button>
+  </nav>
+
+  <!-- Formulario (hoja inferior) -->
+  <div class="sheet-backdrop" id="sheetBackdrop"></div>
+  <form class="sheet" id="sheet" autocomplete="off">
+    <div class="sheet-handle"></div>
+    <div class="sheet-head">
+      <button type="button" class="link" id="cancelForm">Cancelar</button>
+      <h2 id="formTitle">Nuevo movimiento</h2>
+      <button type="submit" class="link strong">Guardar</button>
+    </div>
+
+    <div class="segmented" id="tipoSeg">
+      <button type="button" data-tipo="gasto" class="active">Gasto</button>
+      <button type="button" data-tipo="ingreso">Ingreso</button>
+    </div>
+
+    <div class="amount-input">
+      <span>$</span>
+      <input id="fMonto" inputmode="decimal" placeholder="0,00" required aria-label="Monto">
+    </div>
+
+    <div class="cat-grid" id="catGrid"></div>
+
+    <div class="form-grid">
+      <label class="field">Fecha<input type="date" id="fFecha" required></label>
+      <label class="field">Método
+        <select id="fMetodo">
+          <option>Transferencia</option>
+          <option>Débito</option>
+          <option>Tarjeta de crédito</option>
+          <option>Efectivo</option>
+          <option>Deuna</option>
+          <option>Otro</option>
+        </select>
+      </label>
+    </div>
+    <label class="field">Descripción<input id="fDesc" placeholder="¿En qué fue?" maxlength="140"></label>
+
+    <div class="photo-row">
+      <label class="btn ghost file-btn">📷 Comprobante<input type="file" id="fFoto" accept="image/*"></label>
+      <div class="thumb hidden" id="fThumbWrap"><img id="fThumb" alt="Comprobante"><button type="button" class="thumb-x" id="fFotoQuitar" aria-label="Quitar foto">×</button></div>
+    </div>
+
+    <button type="button" class="btn danger hidden" id="deleteMov">Eliminar movimiento</button>
+  </form>
+
+  <!-- Visor de foto -->
+  <div class="viewer hidden" id="viewer"><img id="viewerImg" alt="Comprobante"></div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
