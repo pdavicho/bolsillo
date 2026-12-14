@@ -7,7 +7,8 @@ const HOJA_MOV = 'Movimientos';
 const HOJA_PRES = 'Presupuestos';
 const HOJA_RES = 'Resumen';
 const HOJA_CONF = 'Config';
-const CLAVES_CONFIG = ['meta_ahorro']; // lo que la app guarda en la pestaña Config
+// Lo que la app guarda en la pestaña Config: la meta, y por mes el saldo inicial y si la meta ya se dio por cumplida
+const CLAVE_CONFIG = /^(meta_ahorro|saldo_inicial_\d{4}-\d{2}|meta_cumplida_\d{4}-\d{2})$/;
 const CABECERA = ['id', 'fecha', 'tipo', 'monto', 'categoria', 'descripcion', 'metodo',
   'comprobante_url', 'origen', 'creado', 'actualizado', 'borrado'];
 const CARPETA_FOTOS = 'Bolsillo - Comprobantes';
@@ -216,9 +217,13 @@ function leerConfig_(ss) {
   if (!sh || sh.getLastRow() < 2) return cfg;
   sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues().forEach((r) => {
     const k = String(r[0]).trim();
-    if (CLAVES_CONFIG.indexOf(k) < 0 || r[1] === '') return;
+    if (!CLAVE_CONFIG.test(k) || r[1] === '') return;
+    if (k.indexOf('meta_cumplida_') === 0) {
+      cfg[k] = (r[1] === true || /^(true|verdadero|s[ií]|1)$/i.test(String(r[1]).trim())) ? 1 : 0;
+      return;
+    }
     const n = Number(String(r[1]).replace(',', '.'));
-    if (isFinite(n) && n >= 0) cfg[k] = n;
+    if (isFinite(n) && (n >= 0 || k.indexOf('saldo_inicial_') === 0)) cfg[k] = n;
   });
   return cfg;
 }
@@ -226,13 +231,15 @@ function leerConfig_(ss) {
 function guardarConfig_(ss, cfg) {
   const sh = asegurarConfig_(ss);
   const filas = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues() : [];
-  CLAVES_CONFIG.forEach((k) => {
-    if (!(k in cfg)) return;
+  Object.keys(cfg).forEach((k) => {
+    if (!CLAVE_CONFIG.test(k)) return;
     const n = Number(cfg[k]);
-    if (!isFinite(n) || n < 0) return;
+    if (!isFinite(n)) return;
+    if (k === 'meta_ahorro' && n < 0) return;
+    const valor = k.indexOf('meta_cumplida_') === 0 ? n !== 0 : n;
     const i = filas.findIndex((r) => String(r[0]).trim() === k);
-    if (i >= 0) sh.getRange(i + 2, 2).setValue(n);
-    else { sh.getRange(sh.getLastRow() + 1, 1, 1, 2).setValues([[k, n]]); filas.push([k, n]); }
+    if (i >= 0) sh.getRange(i + 2, 2).setValue(valor);
+    else { sh.getRange(sh.getLastRow() + 1, 1, 1, 2).setValues([[k, valor]]); filas.push([k, valor]); }
   });
 }
 
@@ -247,7 +254,8 @@ function actualizarResumen_() {
   if (!mov) return;
   const col = indices_(mov);
   const datos = mov.getLastRow() > 1 ? mov.getRange(2, 1, mov.getLastRow() - 1, mov.getLastColumn()).getValues() : [];
-  const meta = leerConfig_(ss).meta_ahorro || 0;
+  const cfg = leerConfig_(ss);
+  const meta = cfg.meta_ahorro || 0;
   const meses = {}, cats = {};
   datos.forEach((f) => {
     const b = f[col.borrado];
@@ -264,17 +272,24 @@ function actualizarResumen_() {
     cats[k] = (cats[k] || 0) + monto;
   });
   const r2 = (n) => Math.round(n * 100) / 100;
-  const ANCHO = 6;
+  // Meses que solo tienen saldo inicial o meta cumplida también aparecen
+  Object.keys(cfg).forEach((k) => {
+    const m = k.match(/^(saldo_inicial|meta_cumplida)_(\d{4}-\d{2})$/);
+    if (m && !meses[m[2]]) meses[m[2]] = { ingresos: 0, gastos: 0 };
+  });
+  const ANCHO = 8;
   const fila = (a) => a.concat(new Array(ANCHO - a.length).fill(''));
   const out = [fila(['Resumen de Bolsillo (lo rehace el script en cada sincronización, no lo edites)'])];
   const claves = Object.keys(meses).sort().reverse();
   if (!claves.length) out.push(fila(['Sin movimientos todavía']));
   else {
     out.push(fila([]));
-    out.push(['Mes', 'Ingresos', 'Gastos', 'Ahorro', 'Meta de ahorro', 'Falta para la meta']);
+    out.push(['Mes', 'Saldo inicial', 'Ingresos', 'Gastos', 'Balance', 'Ahorro', 'Meta de ahorro', 'Falta para la meta']);
     claves.forEach((k) => {
-      const m = meses[k], ahorro = m.ingresos - m.gastos;
-      out.push([k, r2(m.ingresos), r2(m.gastos), r2(ahorro), meta || '', meta ? r2(Math.max(0, meta - ahorro)) : '']);
+      const m = meses[k], ahorro = m.ingresos - m.gastos, saldo = cfg['saldo_inicial_' + k] || 0;
+      const cumplida = cfg['meta_cumplida_' + k] === 1;
+      out.push([k, r2(saldo), r2(m.ingresos), r2(m.gastos), r2(saldo + ahorro), r2(ahorro), meta || '',
+        cumplida ? 'cumplida' : (meta ? r2(Math.max(0, meta - ahorro)) : '')]);
     });
     out.push(fila([]));
     out.push(fila(['Mes', 'Tipo', 'Categoría', 'Total']));

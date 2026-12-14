@@ -90,6 +90,7 @@ main { max-width: 640px; margin: 0 auto; padding: 0 14px; }
 /* Tarjeta principal */
 .hero { background: linear-gradient(135deg, #0f766e, #134e4a); color: #fff; }
 .hero-label { opacity: .85; font-size: 14px; }
+.hero-sub { opacity: .85; font-size: 13px; margin: -6px 0 10px; }
 .hero-amount { font-size: 38px; font-weight: 750; letter-spacing: -0.5px; margin: 2px 0 10px; font-variant-numeric: tabular-nums; }
 .hero-row { display: flex; gap: 18px; font-size: 14px; opacity: .95; flex-wrap: wrap; }
 .hero-row b { font-variant-numeric: tabular-nums; }
@@ -239,3 +240,6 @@ select {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%2394a3b8' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   background-repeat: no-repeat; background-position: right 12px center; background-size: 12px;
 }
+
+.check { display: flex; align-items: center; gap: 10px; margin-top: 12px; font-size: 14px; color: var(--text); }
+.check input { width: 22px; height: 22px; padding: 0; margin: 0; flex: none; accent-color: var(--accent); }

@@ -1,6 +1,6 @@
 // Bolsillo — control de gastos personal. Todo vive en el iPhone (IndexedDB)
 // y, si lo configuras, se sincroniza con tu hoja de Google Sheets vía Apps Script.
-const VERSION = '1.1.1';
+const VERSION = '1.2.0';
 
 /* ---------- utilidades ---------- */
 const $ = (s, el = document) => el.querySelector(s);
@@ -78,10 +78,24 @@ const DEFAULT_CATS = [
 
 /* ---------- estado ---------- */
 const state = {
-  movs: [], cats: [], config: { url: '', token: '' }, lastSync: 0, meta: 1000,
+  movs: [], cats: [], config: { url: '', token: '' }, lastSync: 0, conf: { meta_ahorro: 1000 },
   y: new Date().getFullYear(), m: new Date().getMonth(), // m: 0..11
   view: 'resumen', filter: 'todos', search: '',
 };
+// Ajustes que también viven en la pestaña Config de la hoja
+const CONF_KEY = /^(meta_ahorro|saldo_inicial_\d{4}-\d{2}|meta_cumplida_\d{4}-\d{2})$/;
+const CONF_INICIAL = { 'saldo_inicial_2026-12': 500, 'meta_cumplida_2026-12': 1 }; // lo que David pidió para diciembre
+const ym = (y, m) => `${y}-${pad(m + 1)}`;
+const saldoInicial = (y = state.y, m = state.m) => Number(state.conf['saldo_inicial_' + ym(y, m)]) || 0;
+const metaCumplida = (y = state.y, m = state.m) => !!Number(state.conf['meta_cumplida_' + ym(y, m)]);
+async function setConf(k, v) {
+  state.conf[k] = v;
+  const d = new Set(await kvGet('confDirty', [])); d.add(k);
+  await kvSet('conf', state.conf); await kvSet('confDirty', [...d]);
+}
+// "1.000" se lee como mil, no como uno
+const parseMoneyInput = (raw) => parseAmount(/^-?\$?\s*\d{1,3}(\.\d{3})+$/.test(raw) ? raw.replace(/\./g, '') : raw);
+
 const catOf = (nombre, tipo) => state.cats.find((c) => c.nombre === nombre && (!tipo || c.tipo === tipo))
   || { emoji: tipo === 'ingreso' ? '➕' : '📦', nombre: nombre || 'Sin categoría', color: '#64748b', tipo };
 const monthKey = (y = state.y, m = state.m) => `${y}-${pad(m + 1)}`;
@@ -128,7 +142,10 @@ function renderResumen() {
   const s = sums(list);
   $('#sumIngresos').textContent = fmt(s.ingresos);
   $('#sumGastos').textContent = fmt(s.gastos);
-  $('#sumBalance').textContent = fmt(s.balance);
+  const saldo = saldoInicial();
+  $('#sumBalance').textContent = fmt(saldo + s.balance);
+  $('#sumSaldoIni').textContent = saldo ? `Empezaste el mes con ${fmt(saldo)}` : '';
+  $('#sumSaldoIni').classList.toggle('hidden', !saldo);
 
   const now = new Date();
   renderMeta(s, now);
@@ -248,12 +265,20 @@ function renderCats() {
 }
 
 function renderMeta(s, now) {
-  const meta = state.meta || 0;
+  const meta = state.conf.meta_ahorro || 0;
   $('#metaCard').classList.toggle('hidden', !meta);
   if (!meta) return;
   const isCurrent = now.getFullYear() === state.y && now.getMonth() === state.m;
   const isFuture = state.y > now.getFullYear() || (state.y === now.getFullYear() && state.m > now.getMonth());
   const ahorro = s.ingresos - s.gastos;
+  if (metaCumplida()) {
+    $('#metaHead').textContent = 'Cumplida';
+    $('#metaFill').style.width = '100%';
+    $('#metaInsight').innerHTML = isCurrent
+      ? 'La meta de este mes ya está cumplida. Desde el próximo mes se mide con tus ingresos menos tus gastos.'
+      : 'Meta cumplida este mes.';
+    return;
+  }
   $('#metaHead').textContent = `${fmtShort(Math.max(0, ahorro))} de ${fmtShort(meta)}`;
   $('#metaFill').style.width = Math.max(0, Math.min(100, (ahorro / meta) * 100)) + '%';
   let txt;
@@ -275,7 +300,11 @@ function renderMeta(s, now) {
 }
 
 function renderAjustes() {
-  if (document.activeElement !== $('#cfgMeta')) $('#cfgMeta').value = state.meta ? String(state.meta) : '0';
+  const meta = state.conf.meta_ahorro || 0;
+  if (document.activeElement !== $('#cfgMeta')) $('#cfgMeta').value = String(meta);
+  $('#mesAjuste').textContent = new Intl.DateTimeFormat('es-EC', { month: 'long', year: 'numeric' }).format(new Date(state.y, state.m, 1));
+  if (document.activeElement !== $('#cfgSaldo')) $('#cfgSaldo').value = saldoInicial() ? String(saldoInicial()) : '';
+  $('#cfgCumplida').checked = metaCumplida();
   if (document.activeElement !== $('#cfgUrl')) $('#cfgUrl').value = state.config.url || '';
   if (document.activeElement !== $('#cfgToken')) $('#cfgToken').value = state.config.token || '';
   $('#appVersion').textContent = VERSION;
@@ -434,17 +463,26 @@ async function sync({ silent = false } = {}) {
     const pend = state.movs.filter((x) => x.pendiente);
     const sent = new Map(pend.map((x) => [x.id, x.actualizado]));
     const catsDirty = await kvGet('catsDirty', true);
-    const metaDirty = await kvGet('metaDirty', true);
-    const metaSent = state.meta;
+    const confDirty = await kvGet('confDirty', []);
+    const confSent = {};
+    confDirty.forEach((k) => { if (k in state.conf) confSent[k] = state.conf[k]; });
     const r = await callApi({ action: 'sync', movimientos: pend.map(toRow), categorias: catsDirty ? state.cats : null,
-      config: metaDirty ? { meta_ahorro: metaSent } : null });
+      config: Object.keys(confSent).length ? confSent : null });
     if (catsDirty) await kvSet('catsDirty', false);
-    if (metaDirty && state.meta === metaSent) await kvSet('metaDirty', false);
-    // Si la meta se cambió en la hoja (pestaña Config), la app la adopta
-    const metaHoja = r.config && Number(r.config.meta_ahorro);
-    if (!(await kvGet('metaDirty', false)) && r.config && 'meta_ahorro' in r.config && isFinite(metaHoja) && metaHoja >= 0 && metaHoja !== state.meta) {
-      state.meta = metaHoja; await kvSet('meta', metaHoja);
+    // Config: se da por guardado lo que la hoja devuelve igual; lo demás que venga de la hoja se adopta
+    const remote = r.config || {};
+    const still = new Set(await kvGet('confDirty', []));
+    for (const k of Object.keys(confSent)) {
+      if (k in remote && Number(remote[k]) === Number(confSent[k]) && state.conf[k] === confSent[k]) still.delete(k);
     }
+    let confChanged = false;
+    for (const [k, v] of Object.entries(remote)) {
+      const n = Number(v);
+      if (!CONF_KEY.test(k) || still.has(k) || !isFinite(n) || state.conf[k] === n) continue;
+      state.conf[k] = n; confChanged = true;
+    }
+    await kvSet('confDirty', [...still]);
+    if (confChanged) await kvSet('conf', state.conf);
     // 3) Mezclar lo que viene de la hoja (filas que añadiste tú o Claude, o ediciones hechas allí)
     for (const row of r.movimientos || []) {
       const local = state.movs.find((x) => x.id === row.id);
@@ -648,13 +686,23 @@ function bind() {
   // ajustes
   $('#saveMeta').onclick = async () => {
     const raw = $('#cfgMeta').value.trim();
-    // "1.000" se lee como mil, no como uno
-    const v = raw === '' ? 0 : parseAmount(/^\$?\s*\d{1,3}(\.\d{3})+$/.test(raw) ? raw.replace(/\./g, '') : raw);
+    const v = raw === '' ? 0 : parseMoneyInput(raw);
     if (!isFinite(v) || v < 0) return toast('Escribe un monto válido, por ejemplo 1000');
-    state.meta = Math.round(v * 100) / 100;
-    await kvSet('meta', state.meta); await kvSet('metaDirty', true);
+    const meta = Math.round(v * 100) / 100;
+    await setConf('meta_ahorro', meta);
     $('#cfgMeta').blur();
-    toast(state.meta ? `Meta guardada: ${fmt(state.meta)} al mes` : 'Meta quitada del Resumen');
+    toast(meta ? `Meta guardada: ${fmt(meta)} al mes` : 'Meta quitada del Resumen');
+    render(); scheduleSync(300);
+  };
+  $('#saveMes').onclick = async () => {
+    const raw = $('#cfgSaldo').value.trim();
+    const v = raw === '' ? 0 : parseMoneyInput(raw);
+    if (!isFinite(v)) return toast('Escribe un monto válido, por ejemplo 500');
+    const mes = ym(state.y, state.m);
+    await setConf('saldo_inicial_' + mes, Math.round(v * 100) / 100);
+    await setConf('meta_cumplida_' + mes, $('#cfgCumplida').checked ? 1 : 0);
+    $('#cfgSaldo').blur();
+    toast('Inicio del mes guardado');
     render(); scheduleSync(300);
   };
   $('#saveSync').onclick = async () => {
@@ -667,7 +715,7 @@ function bind() {
       for (const x of state.movs) { x.pendiente = true; await dbPut('movs', x); }
       for (const f of await dbAll('fotos')) { f.subida = false; await dbPut('fotos', f); }
       await kvSet('catsDirty', true);
-      await kvSet('metaDirty', true);
+      await kvSet('confDirty', Object.keys(state.conf));
     }
     if (url) await sync(); else render();
   };
@@ -728,7 +776,16 @@ async function init() {
   if (!state.cats) { state.cats = DEFAULT_CATS; await saveCats(); }
   state.config = await kvGet('config', { url: '', token: '' });
   state.lastSync = await kvGet('lastSync', 0);
-  state.meta = await kvGet('meta', 1000);
+  state.conf = await kvGet('conf', null);
+  if (!state.conf) { // viene de la versión 1.1, que guardaba solo la meta
+    state.conf = { meta_ahorro: await kvGet('meta', 1000) };
+    await kvSet('conf', state.conf);
+    await kvSet('confDirty', (await kvGet('metaDirty', true)) ? ['meta_ahorro'] : []);
+  }
+  if (!DEMO && !(await kvGet('confInicial120', false))) {
+    for (const [k, v] of Object.entries(CONF_INICIAL)) if (!(k in state.conf)) await setConf(k, v);
+    await kvSet('confInicial120', true);
+  }
   if (DEMO) { seedDemo(); document.body.classList.add('demo'); }
   bind(); go('resumen');
   if (DEMO) return toast('Modo demo: datos de ejemplo que no se guardan', 3500);

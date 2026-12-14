@@ -31,6 +31,7 @@
       <div class="card hero">
         <div class="hero-label">Balance del mes</div>
         <div class="hero-amount" id="sumBalance">$0,00</div>
+        <div class="hero-sub hidden" id="sumSaldoIni"></div>
         <div class="hero-row">
           <div><span class="dot in"></span>Ingresos <b id="sumIngresos">$0</b></div>
           <div><span class="dot out"></span>Gastos <b id="sumGastos">$0</b></div>
@@ -108,6 +109,16 @@
         </label>
         <div class="btn-row"><button class="btn" id="saveMeta">Guardar meta</button></div>
         <p class="muted small">Pon 0 si no quieres ver la meta en el Resumen.</p>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>Inicio del mes</h2><span class="muted small" id="mesAjuste"></span></div>
+        <label class="field">Saldo con el que empezaste el mes
+          <input id="cfgSaldo" type="text" inputmode="decimal" placeholder="Ej.: 500" autocomplete="off">
+        </label>
+        <label class="check"><input type="checkbox" id="cfgCumplida"> La meta de ahorro de este mes ya está cumplida</label>
+        <div class="btn-row"><button class="btn" id="saveMes">Guardar</button></div>
+        <p class="muted small">Cambia de mes con las flechas de arriba. El saldo inicial suma al balance del mes, pero no cuenta como ingreso ni como ahorro.</p>
       </div>
 
       <div class="card">

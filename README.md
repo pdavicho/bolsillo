@@ -7,6 +7,7 @@ App web instalable (PWA). Funciona sin internet, guarda todo en tu iPhone y, si 
 - **Registrar** gastos e ingresos en segundos: monto, categoría con emoji, fecha, método (Transferencia por defecto, Débito, Tarjeta, Efectivo, Deuna) y descripción.
 - **Foto del comprobante**: tomas la foto o eliges la captura de la transferencia; se comprime en el teléfono y, al sincronizar, se guarda en la carpeta *Bolsillo - Comprobantes* de tu Drive con su enlace en la hoja.
 - **Meta de ahorro mensual**: barra en el Resumen con lo que llevas ahorrado este mes (ingresos menos gastos) frente a tu meta, cuánto te falta o cuánto más puedes gastar por día sin bajar de ella. Se cambia en **Ajustes** y se guarda en la pestaña *Config* de la hoja.
+- **Saldo inicial del mes**: en **Ajustes → Inicio del mes** pones con cuánto empezaste el mes; el balance arranca ahí, sin contarlo como ingreso. Ahí mismo puedes marcar la meta de ese mes como cumplida.
 - **Resumen del mes**: balance, ingresos, gastos, dona por categoría, comparación con el mes anterior al mismo día, cuánto te queda por día y a qué ritmo vas a cerrar el mes.
 - **Presupuesto por categoría**: barras que se ponen amarillas al 85 % y rojas al pasarte.
 - **Movimientos**: búsqueda, filtros y el filtro *Sin comprobante* para ver qué te falta respaldar.
@@ -54,7 +55,7 @@ La hoja queda con cuatro pestañas:
 - **Movimientos**: una fila por movimiento (`id, fecha, tipo, monto, categoria, descripcion, metodo, comprobante_url, origen, creado, actualizado, borrado`). Lo eliminado en la app queda con `borrado = TRUE`.
 - **Presupuestos**: tus categorías y el presupuesto mensual de cada una.
 - **Resumen**: ahorro de cada mes frente a la meta y totales por mes, tipo y categoría. Lo reescribe el script en cada sincronización (sin fórmulas, así no da error con la hoja vacía); no lo edites a mano.
-- **Config**: la meta de ahorro (`meta_ahorro`). Si la cambias aquí, la app la toma en la siguiente sincronización.
+- **Config**: la meta de ahorro (`meta_ahorro`) y, por mes, el saldo inicial (`saldo_inicial_2026-12`) y si la meta se dio por cumplida (`meta_cumplida_2026-12`). Si la cambias aquí, la app la toma en la siguiente sincronización.
 
 Puedes agregar filas a mano en *Movimientos* (basta con fecha, tipo, monto y categoría): el script les pone un id y bajan a la app en la siguiente sincronización. Si cambias el script más adelante, usa **Implementar → Gestionar implementaciones → Editar → Nueva versión** para que la URL siga siendo la misma.
 
