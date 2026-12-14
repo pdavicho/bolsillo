@@ -1,6 +1,6 @@
 // Bolsillo — control de gastos personal. Todo vive en el iPhone (IndexedDB)
 // y, si lo configuras, se sincroniza con tu hoja de Google Sheets vía Apps Script.
-const VERSION = '1.1.0';
+const VERSION = '1.1.1';
 
 /* ---------- utilidades ---------- */
 const $ = (s, el = document) => el.querySelector(s);
