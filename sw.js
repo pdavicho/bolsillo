@@ -1,6 +1,6 @@
 // Service worker: guarda la app para que abra sin internet.
 // Cambia CACHE cuando publiques una versión nueva para que el iPhone la descargue.
-const CACHE = 'bolsillo-v1.0.0';
+const CACHE = 'bolsillo-v1.1.0';
 const ASSETS = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest',
   'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 

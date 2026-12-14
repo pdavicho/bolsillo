@@ -6,6 +6,7 @@ App web instalable (PWA). Funciona sin internet, guarda todo en tu iPhone y, si 
 
 - **Registrar** gastos e ingresos en segundos: monto, categoría con emoji, fecha, método (Transferencia por defecto, Débito, Tarjeta, Efectivo, Deuna) y descripción.
 - **Foto del comprobante**: tomas la foto o eliges la captura de la transferencia; se comprime en el teléfono y, al sincronizar, se guarda en la carpeta *Bolsillo - Comprobantes* de tu Drive con su enlace en la hoja.
+- **Meta de ahorro mensual**: barra en el Resumen con lo que llevas ahorrado este mes (ingresos menos gastos) frente a tu meta, cuánto te falta o cuánto más puedes gastar por día sin bajar de ella. Se cambia en **Ajustes** y se guarda en la pestaña *Config* de la hoja.
 - **Resumen del mes**: balance, ingresos, gastos, dona por categoría, comparación con el mes anterior al mismo día, cuánto te queda por día y a qué ritmo vas a cerrar el mes.
 - **Presupuesto por categoría**: barras que se ponen amarillas al 85 % y rojas al pasarte.
 - **Movimientos**: búsqueda, filtros y el filtro *Sin comprobante* para ver qué te falta respaldar.
@@ -48,11 +49,12 @@ Ya puedes usarla sin hoja. El punto de color junto al mes te dice el estado de l
    - **Implementar** y copia la **URL de la app web** (termina en `/exec`).
 6. En Bolsillo: **Ajustes → Sincronizar con Google Sheets**, pega la URL y la clave y toca **Guardar y sincronizar**.
 
-La hoja queda con tres pestañas:
+La hoja queda con cuatro pestañas:
 
 - **Movimientos**: una fila por movimiento (`id, fecha, tipo, monto, categoria, descripcion, metodo, comprobante_url, origen, creado, actualizado, borrado`). Lo eliminado en la app queda con `borrado = TRUE`.
 - **Presupuestos**: tus categorías y el presupuesto mensual de cada una.
-- **Resumen**: totales por mes, tipo y categoría (fórmula automática).
+- **Resumen**: ahorro de cada mes frente a la meta y totales por mes, tipo y categoría. Lo reescribe el script en cada sincronización (sin fórmulas, así no da error con la hoja vacía); no lo edites a mano.
+- **Config**: la meta de ahorro (`meta_ahorro`). Si la cambias aquí, la app la toma en la siguiente sincronización.
 
 Puedes agregar filas a mano en *Movimientos* (basta con fecha, tipo, monto y categoría): el script les pone un id y bajan a la app en la siguiente sincronización. Si cambias el script más adelante, usa **Implementar → Gestionar implementaciones → Editar → Nueva versión** para que la URL siga siendo la misma.
 
@@ -63,11 +65,15 @@ Puedes agregar filas a mano en *Movimientos* (basta con fecha, tipo, monto y cat
   - La carpeta la crea Claude con tu permiso, porque solo puede escribir en archivos que él mismo creó. No necesita ninguna clave.
   - El script revisa la bandeja cada vez que la app sincroniza. Para que también lo haga cada hora sin abrir la app, ejecuta una vez la función **instalarActivador** en Apps Script.
   - Cada archivo procesado se renombra `importado …`, con una nota de cuántas líneas entraron. Solo se leen archivos de tu propio Drive.
+- **Compras con tarjeta de crédito**: cada compra cuenta como gasto el día que la haces (método *Tarjeta de crédito*). El pago del corte de la tarjeta no se registra como gasto, para no contarlo dos veces; solo los intereses o comisiones van como gasto en *Deudas y tarjetas*.
 - **Pegar a mano** (opcional): en **Ajustes → Pegar movimientos** puedes pegar líneas `fecha; tipo; monto; categoría; descripción; método`.
 
 ## Actualizar la app
 
-Cuando cambies algo, sube los archivos y cambia `CACHE` en `sw.js` (por ejemplo `bolsillo-v1.0.1`). Al abrirla con internet, el iPhone descarga la versión nueva.
+Si la versión nueva trae cambios en `apps-script/Code.gs`, pega el archivo completo en Apps Script, guarda y luego **Implementar → Gestionar implementaciones → Editar (lápiz) → Versión: Nueva versión → Implementar**. La URL y la clave siguen iguales.
+
+
+Cuando cambies algo, sube los archivos y cambia `CACHE` en `sw.js` (por ejemplo `bolsillo-v1.1.1`). Al abrirla con internet, el iPhone descarga la versión nueva.
 
 ## Notas
 

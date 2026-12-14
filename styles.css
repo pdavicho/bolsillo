@@ -100,6 +100,7 @@ main { max-width: 640px; margin: 0 auto; padding: 0 14px; }
 .bar { position: relative; height: 8px; background: var(--line); border-radius: 99px; overflow: hidden; }
 .bar.big { height: 14px; }
 .bar .fill { height: 100%; width: 0; background: var(--accent); border-radius: 99px; transition: width .4s ease; }
+.bar .fill.good { background: var(--in); }
 .bar .fill.warn { background: var(--warn); }
 .bar .fill.over { background: var(--out); }
 .today-mark { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--text); opacity: .35; }

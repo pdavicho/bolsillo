@@ -37,6 +37,15 @@
         </div>
       </div>
 
+      <div class="card" id="metaCard">
+        <div class="card-head">
+          <h2>Meta de ahorro</h2>
+          <span class="muted" id="metaHead"></span>
+        </div>
+        <div class="bar big"><div class="fill good" id="metaFill"></div></div>
+        <p class="insight" id="metaInsight"></p>
+      </div>
+
       <div class="card" id="budgetCard">
         <div class="card-head">
           <h2>Presupuesto</h2>
@@ -92,6 +101,15 @@
 
     <!-- AJUSTES -->
     <section class="view" id="view-ajustes">
+      <div class="card">
+        <div class="card-head"><h2>Meta de ahorro mensual</h2></div>
+        <label class="field">Cuánto quieres ahorrar cada mes (ingresos menos gastos)
+          <input id="cfgMeta" type="text" inputmode="decimal" placeholder="Ej.: 1000" autocomplete="off">
+        </label>
+        <div class="btn-row"><button class="btn" id="saveMeta">Guardar meta</button></div>
+        <p class="muted small">Pon 0 si no quieres ver la meta en el Resumen.</p>
+      </div>
+
       <div class="card">
         <div class="card-head"><h2>Sincronizar con Google Sheets</h2><span class="muted small" id="syncState"></span></div>
         <label class="field">URL de la app web (Apps Script)

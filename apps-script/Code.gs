@@ -6,6 +6,8 @@
 const HOJA_MOV = 'Movimientos';
 const HOJA_PRES = 'Presupuestos';
 const HOJA_RES = 'Resumen';
+const HOJA_CONF = 'Config';
+const CLAVES_CONFIG = ['meta_ahorro']; // lo que la app guarda en la pestaña Config
 const CABECERA = ['id', 'fecha', 'tipo', 'monto', 'categoria', 'descripcion', 'metodo',
   'comprobante_url', 'origen', 'creado', 'actualizado', 'borrado'];
 const CARPETA_FOTOS = 'Bolsillo - Comprobantes';
@@ -30,13 +32,8 @@ function setup() {
     pres.setFrozenRows(1);
   }
 
-  const res = ss.getSheetByName(HOJA_RES) || ss.insertSheet(HOJA_RES);
-  res.getRange('A1').setFormula(
-    '=QUERY(Movimientos!A2:L, "select year(B), month(B)+1, C, E, sum(D) ' +
-    'where B is not null and (L is null or L = false) ' +
-    'group by year(B), month(B)+1, C, E ' +
-    'order by year(B) desc, month(B)+1 desc, C, sum(D) desc ' +
-    'label year(B) \'Año\', month(B)+1 \'Mes\', C \'Tipo\', E \'Categoría\', sum(D) \'Total\'", 0)');
+  asegurarConfig_(ss);
+  actualizarResumen_();
 
   const hoja1 = ss.getSheetByName('Hoja 1') || ss.getSheetByName('Sheet1');
   if (hoja1 && hoja1.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(hoja1);
@@ -145,6 +142,8 @@ function sincronizar_(req) {
   if (nuevas.length) sh.getRange(sh.getLastRow() + 1, 1, nuevas.length, ancho).setValues(nuevas);
 
   if (req.categorias) guardarCategorias_(ss, req.categorias);
+  if (req.config) guardarConfig_(ss, req.config);
+  try { actualizarResumen_(); } catch (err) { Logger.log('Resumen: ' + err); }
 
   // Devuelve todo para que la app reciba lo que se añadió o cambió en la hoja
   const todo = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, ancho).getValues() : [];
@@ -162,7 +161,7 @@ function sincronizar_(req) {
     actualizado: Number(f[col.actualizado]) || 0,
     borrado: f[col.borrado] === true || String(f[col.borrado]).toUpperCase() === 'TRUE',
   }));
-  return { ok: true, movimientos: movimientos, hora: ahora };
+  return { ok: true, movimientos: movimientos, config: leerConfig_(ss), hora: ahora };
 }
 
 function guardarFoto_(req) {
@@ -199,6 +198,99 @@ function guardarCategorias_(ss, cats) {
   if (filas.length) sh.getRange(2, 1, filas.length, 5).setValues(filas);
 }
 
+/* ---------- meta de ahorro (pestaña Config) ---------- */
+
+function asegurarConfig_(ss) {
+  let sh = ss.getSheetByName(HOJA_CONF);
+  if (!sh) sh = ss.insertSheet(HOJA_CONF);
+  if (sh.getLastRow() === 0) {
+    sh.getRange(1, 1, 1, 2).setValues([['clave', 'valor']]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+function leerConfig_(ss) {
+  const sh = ss.getSheetByName(HOJA_CONF);
+  const cfg = {};
+  if (!sh || sh.getLastRow() < 2) return cfg;
+  sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues().forEach((r) => {
+    const k = String(r[0]).trim();
+    if (CLAVES_CONFIG.indexOf(k) < 0 || r[1] === '') return;
+    const n = Number(String(r[1]).replace(',', '.'));
+    if (isFinite(n) && n >= 0) cfg[k] = n;
+  });
+  return cfg;
+}
+
+function guardarConfig_(ss, cfg) {
+  const sh = asegurarConfig_(ss);
+  const filas = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues() : [];
+  CLAVES_CONFIG.forEach((k) => {
+    if (!(k in cfg)) return;
+    const n = Number(cfg[k]);
+    if (!isFinite(n) || n < 0) return;
+    const i = filas.findIndex((r) => String(r[0]).trim() === k);
+    if (i >= 0) sh.getRange(i + 2, 2).setValue(n);
+    else { sh.getRange(sh.getLastRow() + 1, 1, 1, 2).setValues([[k, n]]); filas.push([k, n]); }
+  });
+}
+
+/* ---------- pestaña Resumen (la escribe el script, sin fórmulas) ---------- */
+
+/** Totales por mes y por categoría, sin contar lo borrado. Se rehace en cada sincronización. */
+function actualizarResumen_() {
+  const ss = SpreadsheetApp.getActive();
+  const tz = ss.getSpreadsheetTimeZone();
+  const mov = ss.getSheetByName(HOJA_MOV);
+  const res = ss.getSheetByName(HOJA_RES) || ss.insertSheet(HOJA_RES);
+  if (!mov) return;
+  const col = indices_(mov);
+  const datos = mov.getLastRow() > 1 ? mov.getRange(2, 1, mov.getLastRow() - 1, mov.getLastColumn()).getValues() : [];
+  const meta = leerConfig_(ss).meta_ahorro || 0;
+  const meses = {}, cats = {};
+  datos.forEach((f) => {
+    const b = f[col.borrado];
+    if (b === true || String(b).toUpperCase() === 'TRUE') return;
+    const fecha = f[col.fecha];
+    const mes = Object.prototype.toString.call(fecha) === '[object Date]'
+      ? Utilities.formatDate(fecha, tz, 'yyyy-MM') : String(fecha).slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(mes)) return;
+    const monto = Number(f[col.monto]) || 0;
+    const tipo = String(f[col.tipo] || '').toLowerCase().indexOf('ing') === 0 ? 'ingreso' : 'gasto';
+    const m = meses[mes] || (meses[mes] = { ingresos: 0, gastos: 0 });
+    if (tipo === 'ingreso') m.ingresos += monto; else m.gastos += monto;
+    const k = mes + '|' + tipo + '|' + String(f[col.categoria] || 'Otros').replace(/^'/, '');
+    cats[k] = (cats[k] || 0) + monto;
+  });
+  const r2 = (n) => Math.round(n * 100) / 100;
+  const ANCHO = 6;
+  const fila = (a) => a.concat(new Array(ANCHO - a.length).fill(''));
+  const out = [fila(['Resumen de Bolsillo (lo rehace el script en cada sincronización, no lo edites)'])];
+  const claves = Object.keys(meses).sort().reverse();
+  if (!claves.length) out.push(fila(['Sin movimientos todavía']));
+  else {
+    out.push(fila([]));
+    out.push(['Mes', 'Ingresos', 'Gastos', 'Ahorro', 'Meta de ahorro', 'Falta para la meta']);
+    claves.forEach((k) => {
+      const m = meses[k], ahorro = m.ingresos - m.gastos;
+      out.push([k, r2(m.ingresos), r2(m.gastos), r2(ahorro), meta || '', meta ? r2(Math.max(0, meta - ahorro)) : '']);
+    });
+    out.push(fila([]));
+    out.push(fila(['Mes', 'Tipo', 'Categoría', 'Total']));
+    Object.keys(cats).sort((a, b) => {
+      const [ma, ta] = a.split('|'), [mb, tb] = b.split('|');
+      return mb.localeCompare(ma) || ta.localeCompare(tb) || cats[b] - cats[a];
+    }).forEach((k) => {
+      const p = k.split('|');
+      out.push(fila([p[0], p[1], seguro_(p.slice(2).join('|')), r2(cats[k])]));
+    });
+  }
+  res.clear();
+  res.getRange(1, 1, out.length, ANCHO).setValues(out);
+  res.getRange(1, 1).setFontWeight('bold');
+}
+
 /* ---------- bandeja de Claude ---------- */
 
 /** Ejecútala una vez si quieres que lo que registra Claude entre a la hoja cada hora, aunque no abras la app. */
@@ -212,7 +304,11 @@ function instalarActivador() {
 function importarBandeja() {
   const lock = LockService.getScriptLock();
   lock.waitLock(25000);
-  try { Logger.log('Importados: ' + importarBandeja_()); } finally { lock.releaseLock(); }
+  try {
+    const n = importarBandeja_();
+    if (n) actualizarResumen_();
+    Logger.log('Importados: ' + n);
+  } finally { lock.releaseLock(); }
 }
 
 /**

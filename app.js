@@ -1,6 +1,6 @@
 // Bolsillo — control de gastos personal. Todo vive en el iPhone (IndexedDB)
 // y, si lo configuras, se sincroniza con tu hoja de Google Sheets vía Apps Script.
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 
 /* ---------- utilidades ---------- */
 const $ = (s, el = document) => el.querySelector(s);
@@ -78,7 +78,7 @@ const DEFAULT_CATS = [
 
 /* ---------- estado ---------- */
 const state = {
-  movs: [], cats: [], config: { url: '', token: '' }, lastSync: 0,
+  movs: [], cats: [], config: { url: '', token: '' }, lastSync: 0, meta: 1000,
   y: new Date().getFullYear(), m: new Date().getMonth(), // m: 0..11
   view: 'resumen', filter: 'todos', search: '',
 };
@@ -130,8 +130,10 @@ function renderResumen() {
   $('#sumGastos').textContent = fmt(s.gastos);
   $('#sumBalance').textContent = fmt(s.balance);
 
-  // Presupuesto
   const now = new Date();
+  renderMeta(s, now);
+
+  // Presupuesto
   const isCurrent = now.getFullYear() === state.y && now.getMonth() === state.m;
   const daysInMonth = new Date(state.y, state.m + 1, 0).getDate();
   const day = isCurrent ? now.getDate() : daysInMonth;
@@ -245,7 +247,35 @@ function renderCats() {
     + `<li><div class="name"><b>Total mensual de gastos</b></div><b>${fmt(total)}</b></li>`;
 }
 
+function renderMeta(s, now) {
+  const meta = state.meta || 0;
+  $('#metaCard').classList.toggle('hidden', !meta);
+  if (!meta) return;
+  const isCurrent = now.getFullYear() === state.y && now.getMonth() === state.m;
+  const isFuture = state.y > now.getFullYear() || (state.y === now.getFullYear() && state.m > now.getMonth());
+  const ahorro = s.ingresos - s.gastos;
+  $('#metaHead').textContent = `${fmtShort(Math.max(0, ahorro))} de ${fmtShort(meta)}`;
+  $('#metaFill').style.width = Math.max(0, Math.min(100, (ahorro / meta) * 100)) + '%';
+  let txt;
+  if (isCurrent || isFuture) {
+    const daysInMonth = new Date(state.y, state.m + 1, 0).getDate();
+    const daysLeft = isCurrent ? daysInMonth - now.getDate() + 1 : daysInMonth;
+    if (!s.ingresos) txt = 'Aún no hay ingresos registrados este mes. Cuando entren, verás cuánto puedes gastar sin bajar de la meta.';
+    else if (ahorro >= meta) {
+      const margen = ahorro - meta;
+      txt = margen > 0
+        ? `Vas en la meta. Puedes gastar hasta <b>${fmt(margen)}</b> más este mes, unos <b>${fmt(margen / daysLeft)}</b> por día, y seguir ahorrando ${fmtShort(meta)}.`
+        : 'Estás justo en la meta: cualquier gasto más este mes la baja.';
+    } else txt = `Te faltan <b>${fmt(meta - ahorro)}</b> para la meta con los ingresos registrados hasta hoy. Cada gasto que evites de aquí a fin de mes te acerca.`;
+  } else {
+    txt = ahorro >= meta ? `Cumpliste la meta: ahorraste <b>${fmt(ahorro)}</b>.`
+      : `Ahorraste <b>${fmt(ahorro)}</b>. Te faltaron ${fmt(meta - ahorro)} para la meta.`;
+  }
+  $('#metaInsight').innerHTML = txt;
+}
+
 function renderAjustes() {
+  if (document.activeElement !== $('#cfgMeta')) $('#cfgMeta').value = state.meta ? String(state.meta) : '0';
   if (document.activeElement !== $('#cfgUrl')) $('#cfgUrl').value = state.config.url || '';
   if (document.activeElement !== $('#cfgToken')) $('#cfgToken').value = state.config.token || '';
   $('#appVersion').textContent = VERSION;
@@ -404,8 +434,17 @@ async function sync({ silent = false } = {}) {
     const pend = state.movs.filter((x) => x.pendiente);
     const sent = new Map(pend.map((x) => [x.id, x.actualizado]));
     const catsDirty = await kvGet('catsDirty', true);
-    const r = await callApi({ action: 'sync', movimientos: pend.map(toRow), categorias: catsDirty ? state.cats : null });
+    const metaDirty = await kvGet('metaDirty', true);
+    const metaSent = state.meta;
+    const r = await callApi({ action: 'sync', movimientos: pend.map(toRow), categorias: catsDirty ? state.cats : null,
+      config: metaDirty ? { meta_ahorro: metaSent } : null });
     if (catsDirty) await kvSet('catsDirty', false);
+    if (metaDirty && state.meta === metaSent) await kvSet('metaDirty', false);
+    // Si la meta se cambió en la hoja (pestaña Config), la app la adopta
+    const metaHoja = r.config && Number(r.config.meta_ahorro);
+    if (!(await kvGet('metaDirty', false)) && r.config && 'meta_ahorro' in r.config && isFinite(metaHoja) && metaHoja >= 0 && metaHoja !== state.meta) {
+      state.meta = metaHoja; await kvSet('meta', metaHoja);
+    }
     // 3) Mezclar lo que viene de la hoja (filas que añadiste tú o Claude, o ediciones hechas allí)
     for (const row of r.movimientos || []) {
       const local = state.movs.find((x) => x.id === row.id);
@@ -607,6 +646,17 @@ function bind() {
   };
 
   // ajustes
+  $('#saveMeta').onclick = async () => {
+    const raw = $('#cfgMeta').value.trim();
+    // "1.000" se lee como mil, no como uno
+    const v = raw === '' ? 0 : parseAmount(/^\$?\s*\d{1,3}(\.\d{3})+$/.test(raw) ? raw.replace(/\./g, '') : raw);
+    if (!isFinite(v) || v < 0) return toast('Escribe un monto válido, por ejemplo 1000');
+    state.meta = Math.round(v * 100) / 100;
+    await kvSet('meta', state.meta); await kvSet('metaDirty', true);
+    $('#cfgMeta').blur();
+    toast(state.meta ? `Meta guardada: ${fmt(state.meta)} al mes` : 'Meta quitada del Resumen');
+    render(); scheduleSync(300);
+  };
   $('#saveSync').onclick = async () => {
     const url = $('#cfgUrl').value.trim(); const token = $('#cfgToken').value.trim();
     if (url && !/^https:\/\/script\.google\.com\/(a\/macros\/[^/]+|macros)\/s\/[\w-]+\/exec$/.test(url)) return toast('La URL debe ser la de la app web y terminar en /exec', 4000);
@@ -617,6 +667,7 @@ function bind() {
       for (const x of state.movs) { x.pendiente = true; await dbPut('movs', x); }
       for (const f of await dbAll('fotos')) { f.subida = false; await dbPut('fotos', f); }
       await kvSet('catsDirty', true);
+      await kvSet('metaDirty', true);
     }
     if (url) await sync(); else render();
   };
@@ -677,6 +728,7 @@ async function init() {
   if (!state.cats) { state.cats = DEFAULT_CATS; await saveCats(); }
   state.config = await kvGet('config', { url: '', token: '' });
   state.lastSync = await kvGet('lastSync', 0);
+  state.meta = await kvGet('meta', 1000);
   if (DEMO) { seedDemo(); document.body.classList.add('demo'); }
   bind(); go('resumen');
   if (DEMO) return toast('Modo demo: datos de ejemplo que no se guardan', 3500);
