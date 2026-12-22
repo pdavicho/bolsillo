@@ -59,6 +59,30 @@ La hoja queda con cuatro pestañas:
 
 Puedes agregar filas a mano en *Movimientos* (basta con fecha, tipo, monto y categoría): el script les pone un id y bajan a la app en la siguiente sincronización. Si cambias el script más adelante, usa **Implementar → Gestionar implementaciones → Editar → Nueva versión** para que la URL siga siendo la misma.
 
+## Atajo del iPhone: registrar un gasto en segundos
+
+Con un atajo de la app **Atajos** registras un gasto diciendo o escribiendo una frase, por ejemplo `7,50 almuerzo deuna`, `ayer 24 gasolina con tarjeta` o `me pagaron la quincena 1450`. El script saca el monto, el método (Deuna, tarjeta, débito, efectivo; si no dices nada, Transferencia), la categoría (por tus categorías o palabras como almuerzo, gasolina, farmacia) y la fecha (hoy, o "ayer"). Lo guarda directo en *Movimientos* con origen `atajo`, y la app lo trae en la siguiente sincronización. Si algo quedó mal, se corrige en la app.
+
+Necesitas la **URL** de la app web (la que pusiste en Bolsillo) y la **clave** (en Apps Script: ⚙ Configuración del proyecto → Propiedades de la secuencia de comandos → `TOKEN`).
+
+**Atajo "Registrar gasto"** (3 acciones):
+1. *Solicitar entrada* (o *Pedir entrada*): tipo Texto, pregunta "¿Cuánto y en qué?".
+2. *Obtener contenido de URL*: la URL `/exec`; en *Mostrar más*: Método **POST**, Cuerpo de la solicitud **JSON**, con tres campos de texto: `token` = tu clave, `action` = `rapido`, `texto` = la variable *Entrada proporcionada*.
+3. *Mostrar notificación*: con la variable *Contenido de la URL*. Ahí ves lo que se registró.
+
+Luego: *Añadir a pantalla de inicio*, o úsalo con Siri ("Oye Siri, registrar gasto"), con el botón de acción o con el toque posterior (Ajustes → Accesibilidad → Tocar → Toque posterior).
+
+**Atajo "Comprobante a Bolsillo"** (desde Compartir en Fotos):
+1. En la información del atajo, activa *Mostrar en la hoja para compartir* y deja que reciba solo **Imágenes**.
+2. *Redimensionar imagen*: ancho 1400.
+3. *Convertir imagen*: formato JPEG.
+4. *Codificar con Base64*: saltos de línea **Ninguno**.
+5. *Solicitar entrada*, igual que arriba.
+6. *Obtener contenido de URL*, igual que arriba, con un cuarto campo `foto` = la variable *Texto codificado en Base64*.
+7. *Mostrar notificación* con *Contenido de la URL*.
+
+La foto se guarda en *Bolsillo - Comprobantes* y queda enlazada al movimiento. No compartas estos atajos con nadie: llevan tu clave.
+
 ## Cómo te ayuda Claude
 
 - **Leer y analizar**: Claude lee tu hoja desde tu Google Drive para darte resúmenes, avisarte si una categoría va pasada y comparar meses.

@@ -75,13 +75,16 @@ function doPost(e) {
   try {
     const req = JSON.parse(e.postData.contents);
     const token = PropertiesService.getScriptProperties().getProperty('TOKEN');
-    if (!token || req.token !== token) return salida_({ ok: false, error: 'Clave incorrecta' });
+    if (!token || req.token !== token) {
+      return req.action === 'rapido' ? texto_('No se registró: la clave del atajo no coincide con la de Bolsillo.') : salida_({ ok: false, error: 'Clave incorrecta' });
+    }
     const lock = LockService.getScriptLock();
     lock.waitLock(25000);
     try {
       if (req.action === 'sync') return salida_(sincronizar_(req));
       if (req.action === 'foto') return salida_(guardarFoto_(req));
       if (req.action === 'ping') return salida_({ ok: true });
+      if (req.action === 'rapido') return texto_(registroRapido_(req));
       return salida_({ ok: false, error: 'Acción desconocida' });
     } finally {
       lock.releaseLock();
@@ -304,6 +307,136 @@ function actualizarResumen_() {
   res.clear();
   res.getRange(1, 1, out.length, ANCHO).setValues(out);
   res.getRange(1, 1).setFontWeight('bold');
+}
+
+/* ---------- registro rápido (atajo del iPhone) ---------- */
+
+/**
+ * Recibe una frase como "7,50 almuerzo deuna" o "ayer 24 gasolina tarjeta" y la guarda en Movimientos.
+ * Opcional: foto (JPEG en base64) del comprobante. Devuelve una frase para mostrar en el iPhone.
+ */
+function registroRapido_(req) {
+  const ss = SpreadsheetApp.getActive();
+  const tz = ss.getSpreadsheetTimeZone();
+  const sh = ss.getSheetByName(HOJA_MOV);
+  if (!sh) return 'No se registró: falta la pestaña Movimientos.';
+  const p = interpretarFrase_(String(req.texto || ''), categoriasHoja_(ss), new Date(), tz);
+  if (!p.monto) return 'No se registró: no encontré el monto. Prueba así: 7,50 almuerzo deuna';
+  const col = indices_(sh);
+  const ancho = sh.getLastColumn();
+  const ahora = Date.now();
+  const id = 'atajo-' + Utilities.getUuid();
+  sh.getRange(sh.getLastRow() + 1, 1, 1, ancho).setValues([filaDesde_({
+    id: id, fecha: p.fecha, tipo: p.tipo, monto: p.monto, categoria: p.categoria, descripcion: p.descripcion,
+    metodo: p.metodo, comprobante_url: '', origen: 'atajo', creado: ahora, actualizado: ahora, borrado: false,
+  }, col, ancho, tz)]);
+  let foto = '';
+  if (req.foto && String(req.foto).length > 100) {
+    try { guardarFoto_({ id: id, fecha: p.fecha, mime: 'image/jpeg', data: String(req.foto).replace(/^data:[^,]*,/, '').replace(/\s/g, '') }); foto = ' con comprobante'; }
+    catch (err) { foto = ' (la foto no se pudo guardar)'; }
+  }
+  try { actualizarResumen_(); } catch (err) { Logger.log('Resumen: ' + err); }
+  const monto = '$' + p.monto.toFixed(2).replace('.', ',');
+  return 'Listo: ' + (p.tipo === 'ingreso' ? 'ingreso' : 'gasto') + ' de ' + monto + ' en ' + p.categoria + ' (' + p.metodo + ')' +
+    (p.fecha !== Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd') ? ', ' + p.fecha : '') + foto + '.';
+}
+
+function categoriasHoja_(ss) {
+  const sh = ss.getSheetByName(HOJA_PRES);
+  if (!sh || sh.getLastRow() < 2) return [];
+  return sh.getRange(2, 1, sh.getLastRow() - 1, 5).getValues()
+    .filter((r) => r[0] && !(r[4] === true || String(r[4]).toUpperCase() === 'TRUE'))
+    .map((r) => ({ nombre: String(r[0]).replace(/^'/, ''), tipo: String(r[1]) === 'ingreso' ? 'ingreso' : 'gasto' }));
+}
+
+const PALABRAS_CATEGORIA_ = [
+  ['Alimentación', /almuerz|comida|desayun|cena|merienda|helad|cafe|restaur|pizza|hamburg|snack|pan\b|bebida|jugo|crepe/],
+  ['Supermercado', /super|supermaxi|comisariato|\btia\b|\baki\b|mercado|despensa|viveres|tienda/],
+  ['Transporte', /gasolin|combustib|taxi|uber|indriver|cabify|\bbus\b|pasaje|parqueader|peaje|mecanic|llanta|carro|auto\b|metro/],
+  ['Vivienda', /arriendo|alquiler|condominio|alicuota|hipoteca/],
+  ['Servicios básicos', /\bluz\b|electric|\bagua\b|\bgas\b|basura/],
+  ['Internet y celular', /internet|celular|recarga|plan\b|netlife|claro|movistar|\bcnt\b/],
+  ['Salud', /farmac|medic|doctor|consulta|dentist|clinic|hospital|examen|laborator/],
+  ['Educación', /curso|libro|colegi|universidad|matricula|pension|escuela|clase/],
+  ['Entretenimiento', /cine|netflix|spotify|disney|juego|fiesta|cross|gym|gimnasio|concierto|bar\b|salida/],
+  ['Ropa', /ropa|zapat|camis|pantalon|vestido|chompa/],
+  ['Tecnología', /amazon|tecnolog|computador|laptop|cargador|audifon|software|suscripcion/],
+  ['Deudas y tarjetas', /interes|comision|cuota de manejo|prestamo|deuda/],
+  ['Familia', /familia|regalo|mama|papa|hermano|hijo|navidad/],
+  ['Sueldo', /sueldo|salario|nomina|quincena/],
+  ['Docencia extra', /docencia|horas extra|tutoria/],
+  ['Proyectos', /proyecto|consultoria|freelance/],
+];
+
+const METODOS_ = [
+  ['Deuna', /\bde ?una\b/],
+  ['Débito', /(?:tarjeta de )?debito/],
+  ['Tarjeta de crédito', /tarjeta(?: de credito)?|credito|visa|mastercard|diners/],
+  ['Efectivo', /efectivo|cash|en mano/],
+  ['Transferencia', /transfer\w*/],
+];
+
+function sinTildes_(s) {
+  return String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+
+/** Saca monto, tipo, método, categoría, fecha y descripción de una frase corta. */
+function interpretarFrase_(texto, categorias, hoy, tz) {
+  const t = String(texto).normalize('NFC').replace(/\s+/g, ' ').trim();
+  const n = sinTildes_(t); // mismo largo que t, así las posiciones coinciden
+  const quitar = []; // tramos [inicio, fin) que no van en la descripción
+  // Monto: "7 con 50", "7 dólares con 50", "$7,50", "7.50", "1.200", "1,234.56"
+  let monto = 0;
+  let m = n.match(/(\d+)\s*(?:dolares?|usd)?\s+con\s+(\d{1,2})\b/);
+  if (m) {
+    monto = Number(m[1]) + Number(m[2].length === 1 ? m[2] + '0' : m[2]) / 100;
+    quitar.push([m.index, m.index + m[0].length]);
+  } else if ((m = n.match(/\$?\s*(\d+(?:[.,]\d+)*)(\s*(?:dolares?|usd))?/))) {
+    let x = m[1];
+    if (x.indexOf(',') >= 0 && x.indexOf('.') >= 0) x = x.lastIndexOf(',') > x.lastIndexOf('.') ? x.replace(/\./g, '').replace(',', '.') : x.replace(/,/g, '');
+    else if (/^\d{1,3}([.,]\d{3})+$/.test(x)) x = x.replace(/[.,]/g, '');
+    else x = x.replace(',', '.');
+    monto = Number(x);
+    quitar.push([m.index, m.index + m[0].length]);
+  }
+  monto = isFinite(monto) ? Math.round(monto * 100) / 100 : 0;
+  const tipo = /\b(ingreso|me pagaron|cobre|recibi|sueldo|salario|quincena)\b/.test(n) ? 'ingreso' : 'gasto';
+  let metodo = 'Transferencia';
+  for (const [nombre, re] of METODOS_) {
+    const r = new RegExp('(?:\\b(?:pague |pagado )?(?:con|en|por) )?(?:' + re.source + ')').exec(n);
+    if (r) { metodo = nombre; quitar.push([r.index, r.index + r[0].length]); break; }
+  }
+  // Fecha: hoy, o "ayer" / "anteayer"
+  const rf = /\b(ante)?ayer\b/.exec(n);
+  const dias = rf ? (rf[1] ? 2 : 1) : 0;
+  if (rf) quitar.push([rf.index, rf.index + rf[0].length]);
+  const fecha = Utilities.formatDate(new Date(hoy.getTime() - dias * 86400000), tz, 'yyyy-MM-dd');
+  // Categoría: primero el nombre de una de tus categorías, luego palabras clave
+  const delTipo = categorias.filter((c) => c.tipo === tipo);
+  let categoria = '';
+  const porNombre = delTipo.find((c) => n.indexOf(sinTildes_(c.nombre)) >= 0);
+  if (porNombre) categoria = porNombre.nombre;
+  if (!categoria) {
+    for (const [nombre, re] of PALABRAS_CATEGORIA_) {
+      if (!re.test(n)) continue;
+      const c = delTipo.find((x) => sinTildes_(x.nombre) === sinTildes_(nombre));
+      if (c || !delTipo.length) { categoria = c ? c.nombre : nombre; break; }
+    }
+  }
+  if (!categoria) {
+    const otros = delTipo.find((c) => /^otros/.test(sinTildes_(c.nombre)));
+    categoria = otros ? otros.nombre : (tipo === 'ingreso' ? 'Otros ingresos' : 'Otros');
+  }
+  // Descripción: la frase sin el monto, el método ni la fecha
+  let desc = '';
+  for (let i = 0; i < t.length; i++) desc += quitar.some((q) => i >= q[0] && i < q[1]) ? ' ' : t[i];
+  desc = desc.replace(/\s+/g, ' ').trim().replace(/^(pagu[eé]|gast[eé])\s+/i, '').replace(/^(de|en|por|con)\s+/i, '').replace(/\s+(de|en|por|con)$/i, '').trim();
+  desc = desc ? desc.charAt(0).toUpperCase() + desc.slice(1) : categoria;
+  return { monto: monto, tipo: tipo, metodo: metodo, fecha: fecha, categoria: categoria, descripcion: desc };
+}
+
+function texto_(s) {
+  return ContentService.createTextOutput(s).setMimeType(ContentService.MimeType.TEXT);
 }
 
 /* ---------- bandeja de Claude ---------- */
