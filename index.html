@@ -56,6 +56,11 @@
         <p class="insight" id="insight"></p>
       </div>
 
+      <div class="card hidden" id="debenCard">
+        <div class="card-head"><h2>Me deben</h2><span class="muted" id="debenTotal"></span></div>
+        <ul class="mov-list" id="debenList"></ul>
+      </div>
+
       <div class="card">
         <div class="card-head"><h2>Gastos por categoría</h2><span class="muted" id="vsLastMonth"></span></div>
         <div class="donut-wrap">
@@ -80,6 +85,7 @@
         <button class="chip active" data-f="todos">Todos</button>
         <button class="chip" data-f="gasto">Gastos</button>
         <button class="chip" data-f="ingreso">Ingresos</button>
+        <button class="chip" data-f="prestamo">Préstamos</button>
         <button class="chip" data-f="sinfoto">Sin comprobante</button>
       </div>
       <div id="movGroups"></div>
@@ -188,6 +194,7 @@
     <div class="segmented" id="tipoSeg">
       <button type="button" data-tipo="gasto" class="active">Gasto</button>
       <button type="button" data-tipo="ingreso">Ingreso</button>
+      <button type="button" data-tipo="prestamo">Préstamo</button>
     </div>
 
     <div class="amount-input">
@@ -196,6 +203,10 @@
     </div>
 
     <div class="cat-grid" id="catGrid"></div>
+    <label class="field hidden" id="personaField">¿A quién le prestaste?
+      <input id="fPersona" placeholder="Nombre" maxlength="60" autocomplete="off">
+    </label>
+    <label class="check hidden" id="devueltoField"><input type="checkbox" id="fDevuelto"> Ya me lo devolvió</label>
 
     <div class="form-grid">
       <label class="field">Fecha<input type="date" id="fFecha" required></label>

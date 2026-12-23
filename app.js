@@ -1,6 +1,6 @@
 // Bolsillo — control de gastos personal. Todo vive en el iPhone (IndexedDB)
 // y, si lo configuras, se sincroniza con tu hoja de Google Sheets vía Apps Script.
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 
 /* ---------- utilidades ---------- */
 const $ = (s, el = document) => el.querySelector(s);
@@ -96,7 +96,9 @@ async function setConf(k, v) {
 // "1.000" se lee como mil, no como uno
 const parseMoneyInput = (raw) => parseAmount(/^-?\$?\s*\d{1,3}(\.\d{3})+$/.test(raw) ? raw.replace(/\./g, '') : raw);
 
-const catOf = (nombre, tipo) => state.cats.find((c) => c.nombre === nombre && (!tipo || c.tipo === tipo))
+const tipoDe = (v) => { const t = norm(String(v || '')); return t.startsWith('ing') ? 'ingreso' : t.startsWith('prest') ? 'prestamo' : 'gasto'; };
+const CAT_PRESTAMO = { emoji: '🤝', nombre: 'Préstamo', color: '#7c3aed', tipo: 'prestamo' };
+const catOf = (nombre, tipo) => tipo === 'prestamo' ? CAT_PRESTAMO : state.cats.find((c) => c.nombre === nombre && (!tipo || c.tipo === tipo))
   || { emoji: tipo === 'ingreso' ? '➕' : '📦', nombre: nombre || 'Sin categoría', color: '#64748b', tipo };
 const monthKey = (y = state.y, m = state.m) => `${y}-${pad(m + 1)}`;
 const activeMovs = () => state.movs.filter((x) => !x.borrado);
@@ -131,6 +133,7 @@ function render() {
 function sums(list) {
   let ingresos = 0, gastos = 0; const porCat = {};
   for (const x of list) {
+    if (x.tipo === 'prestamo') continue; // un préstamo no es gasto ni ingreso
     if (x.tipo === 'ingreso') ingresos += x.monto;
     else { gastos += x.monto; porCat[x.categoria] = (porCat[x.categoria] || 0) + x.monto; }
   }
@@ -143,9 +146,18 @@ function renderResumen() {
   $('#sumIngresos').textContent = fmt(s.ingresos);
   $('#sumGastos').textContent = fmt(s.gastos);
   const saldo = saldoInicial();
-  $('#sumBalance').textContent = fmt(saldo + s.balance);
-  $('#sumSaldoIni').textContent = saldo ? `Empezaste el mes con ${fmt(saldo)}` : '';
-  $('#sumSaldoIni').classList.toggle('hidden', !saldo);
+  const mk = ym(state.y, state.m);
+  const prestado = list.filter((x) => x.tipo === 'prestamo').reduce((a, x) => a + x.monto, 0);
+  const devuelto = activeMovs().filter((x) => x.tipo === 'prestamo' && (x.devuelto || '').startsWith(mk)).reduce((a, x) => a + x.monto, 0);
+  $('#sumBalance').textContent = fmt(saldo + s.balance - prestado + devuelto);
+  const sub = [];
+  if (saldo) sub.push(`Empezaste el mes con ${fmt(saldo)}`);
+  if (prestado) sub.push(`prestaste ${fmt(prestado)}`);
+  if (devuelto) sub.push(`te devolvieron ${fmt(devuelto)}`);
+  const subTxt = sub.join(', ');
+  $('#sumSaldoIni').textContent = subTxt ? subTxt.charAt(0).toUpperCase() + subTxt.slice(1) : '';
+  $('#sumSaldoIni').classList.toggle('hidden', !sub.length);
+  renderDeben();
 
   const now = new Date();
   renderMeta(s, now);
@@ -224,6 +236,14 @@ const byDateDesc = (a, b) => (b.fecha.localeCompare(a.fecha)) || (b.creado - a.c
 function movItem(x) {
   const c = catOf(x.categoria, x.tipo);
   const sign = x.tipo === 'ingreso' ? '+' : '−';
+  if (x.tipo === 'prestamo') {
+    const estado = x.devuelto ? `Te lo devolvió el ${x.devuelto.slice(8, 10)}/${x.devuelto.slice(5, 7)}` : 'Te debe';
+    return `<li class="tap" data-id="${x.id}">
+    <div class="emoji" style="background:${c.color}22">${c.emoji}</div>
+    <div class="info"><div class="desc">Préstamo a ${esc(x.persona || 'alguien')}</div>
+      <div class="meta">${estado} · ${esc(x.metodo || '')}${x.descripcion && !/^Préstamo a /.test(x.descripcion) ? ' · ' + esc(x.descripcion) : ''}</div></div>
+    <div class="amt prestamo${x.devuelto ? ' devuelto' : ''}">${fmt(x.monto)}</div></li>`;
+  }
   const icons = (x.fotoId || x.comprobanteUrl ? ' 📎' : '') + (x.pendiente && state.config.url ? ' <span class="pend" title="Por sincronizar">●</span>' : '');
   return `<li class="tap" data-id="${x.id}">
     <div class="emoji" style="background:${c.color}22">${esc(c.emoji)}</div>
@@ -232,13 +252,33 @@ function movItem(x) {
     <div class="amt ${x.tipo}">${sign}${fmt(x.monto)}</div></li>`;
 }
 
+function renderDeben() {
+  const pend = activeMovs().filter((x) => x.tipo === 'prestamo' && !x.devuelto).sort((a, b) => a.fecha.localeCompare(b.fecha));
+  $('#debenCard').classList.toggle('hidden', !pend.length);
+  if (!pend.length) return;
+  $('#debenTotal').textContent = fmt(pend.reduce((a, x) => a + x.monto, 0));
+  $('#debenList').innerHTML = pend.map((x) => `<li class="deben-row">
+    <div class="emoji" style="background:#7c3aed22">🤝</div>
+    <div class="info tap" data-id="${x.id}"><div class="desc">${esc(x.persona || 'Sin nombre')}</div>
+      <div class="meta">${fmt(x.monto)} · desde el ${x.fecha.slice(8, 10)}/${x.fecha.slice(5, 7)}${x.descripcion && !/^Préstamo a /.test(x.descripcion) ? ' · ' + esc(x.descripcion) : ''}</div></div>
+    <button class="btn-mini" data-devolver="${x.id}">Devuelto</button></li>`).join('');
+}
+
+async function marcarDevuelto(id) {
+  const x = state.movs.find((m) => m.id === id); if (!x) return;
+  Object.assign(x, { devuelto: todayStr(), actualizado: Date.now(), pendiente: true });
+  await putMov(x);
+  toast(`${x.persona || 'El préstamo'}: marcado como devuelto`);
+  render(); scheduleSync();
+}
+
 function renderMovs() {
   let list = movsOfMonth(state.y, state.m);
   const f = state.filter;
-  if (f === 'gasto' || f === 'ingreso') list = list.filter((x) => x.tipo === f);
+  if (f === 'gasto' || f === 'ingreso' || f === 'prestamo') list = list.filter((x) => x.tipo === f);
   if (f === 'sinfoto') list = list.filter((x) => x.tipo === 'gasto' && !x.fotoId && !x.comprobanteUrl);
   const q = norm(state.search);
-  if (q) list = list.filter((x) => norm(`${x.descripcion} ${x.categoria} ${x.metodo} ${x.monto}`).includes(q));
+  if (q) list = list.filter((x) => norm(`${x.descripcion} ${x.categoria} ${x.metodo} ${x.monto} ${x.persona || ''}`).includes(q));
   list.sort(byDateDesc);
   if (!list.length) { $('#movGroups').innerHTML = '<div class="empty">No hay movimientos que coincidan.</div>'; return; }
   const groups = {};
@@ -336,6 +376,8 @@ function openForm(mov) {
   $('#fFecha').value = mov?.fecha || (isCurrent ? todayStr() : `${monthKey()}-01`);
   $('#fMetodo').value = mov?.metodo || 'Transferencia';
   $('#fDesc').value = mov?.descripcion || '';
+  $('#fPersona').value = mov?.persona || '';
+  $('#fDevuelto').checked = !!mov?.devuelto;
   $('#fFoto').value = '';
   $('#deleteMov').classList.toggle('hidden', !mov);
   setThumb(null);
@@ -349,6 +391,12 @@ function closeForm() { $('#sheet').classList.remove('open'); $('#sheetBackdrop')
 function setTipo(t) {
   form.tipo = t;
   $$('#tipoSeg button').forEach((b) => b.classList.toggle('active', b.dataset.tipo === t));
+  const esPrestamo = t === 'prestamo';
+  $('#catGrid').classList.toggle('hidden', esPrestamo);
+  $('#personaField').classList.toggle('hidden', !esPrestamo);
+  $('#devueltoField').classList.toggle('hidden', !esPrestamo);
+  if (esPrestamo) { form.categoria = 'Préstamo'; return; }
+  if (form.categoria === 'Préstamo') form.categoria = null;
   const cats = state.cats.filter((c) => c.tipo === t && (!c.archivada || c.nombre === form.categoria));
   if (!cats.some((c) => c.nombre === form.categoria)) form.categoria = cats[0]?.nombre || null;
   $('#catGrid').innerHTML = cats.map((c) => `<button type="button" data-cat="${esc(c.nombre)}" class="${c.nombre === form.categoria ? 'active' : ''}"><span class="e">${esc(c.emoji)}</span>${esc(c.nombre)}</button>`).join('');
@@ -378,14 +426,20 @@ async function saveForm(e) {
   e.preventDefault();
   const monto = parseAmount($('#fMonto').value);
   if (!(monto > 0)) { toast('Escribe un monto válido'); $('#fMonto').focus(); return; }
-  if (!form.categoria) { toast('Elige una categoría'); return; }
+  const esPrestamo = form.tipo === 'prestamo';
+  const persona = $('#fPersona').value.trim();
+  if (esPrestamo && !persona) { toast('Escribe a quién le prestaste'); $('#fPersona').focus(); return; }
+  if (!esPrestamo && !form.categoria) { toast('Elige una categoría'); return; }
   const now = Date.now();
   const prev = form.id ? state.movs.find((x) => x.id === form.id) : null;
   const mov = {
     ...(prev || { id: uid(), creado: now, origen: 'app', fotoId: null, comprobanteUrl: '', borrado: false }),
     fecha: $('#fFecha').value || todayStr(), tipo: form.tipo, monto, categoria: form.categoria,
     descripcion: $('#fDesc').value.trim(), metodo: $('#fMetodo').value, actualizado: now, pendiente: true,
+    persona: esPrestamo ? persona : '',
+    devuelto: esPrestamo && $('#fDevuelto').checked ? (prev?.devuelto || todayStr()) : '',
   };
+  if (esPrestamo) mov.categoria = 'Préstamo';
   if (form.fotoBlob) {
     await dbPut('fotos', { id: mov.id, blob: form.fotoBlob, subida: false });
     mov.fotoId = mov.id; mov.comprobanteUrl = '';
@@ -395,7 +449,7 @@ async function saveForm(e) {
   }
   await putMov(mov);
   closeForm();
-  toast(prev ? 'Movimiento actualizado' : `${mov.tipo === 'gasto' ? 'Gasto' : 'Ingreso'} de ${fmt(monto)} guardado`);
+  toast(prev ? 'Movimiento actualizado' : `${{ gasto: 'Gasto', ingreso: 'Ingreso', prestamo: 'Préstamo' }[mov.tipo]} de ${fmt(monto)} guardado`);
   if (mov.fecha.slice(0, 7) !== monthKey()) { const [y, m] = mov.fecha.split('-').map(Number); state.y = y; state.m = m - 1; }
   render(); scheduleSync();
 }
@@ -439,7 +493,7 @@ async function callApi(payload) {
   return data;
 }
 const blobToBase64 = (blob) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(blob); });
-const toRow = (x) => ({ id: x.id, fecha: x.fecha, tipo: x.tipo, monto: x.monto, categoria: x.categoria, descripcion: x.descripcion, metodo: x.metodo, comprobante_url: x.comprobanteUrl || '', origen: x.origen || 'app', creado: x.creado, actualizado: x.actualizado, borrado: !!x.borrado });
+const toRow = (x) => ({ id: x.id, fecha: x.fecha, tipo: x.tipo, monto: x.monto, categoria: x.categoria, descripcion: x.descripcion, metodo: x.metodo, comprobante_url: x.comprobanteUrl || '', origen: x.origen || 'app', creado: x.creado, actualizado: x.actualizado, borrado: !!x.borrado, persona: x.persona || '', devuelto: x.devuelto || '' });
 
 let syncTimer;
 function scheduleSync(ms = 1500) { clearTimeout(syncTimer); syncTimer = setTimeout(() => sync({ silent: true }), ms); }
@@ -487,17 +541,18 @@ async function sync({ silent = false } = {}) {
     for (const row of r.movimientos || []) {
       const local = state.movs.find((x) => x.id === row.id);
       const remote = {
-        id: row.id, fecha: row.fecha, tipo: row.tipo === 'ingreso' ? 'ingreso' : 'gasto', monto: Number(row.monto) || 0,
+        id: row.id, fecha: row.fecha, tipo: tipoDe(row.tipo), monto: Number(row.monto) || 0,
+        persona: row.persona || '', devuelto: /^\d{4}-\d{2}-\d{2}$/.test(row.devuelto || '') ? row.devuelto : '',
         categoria: row.categoria || 'Otros', descripcion: row.descripcion || '', metodo: row.metodo || 'Otro',
         comprobanteUrl: row.comprobante_url || '', origen: row.origen || 'hoja', creado: Number(row.creado) || Date.now(),
         actualizado: Number(row.actualizado) || 0, borrado: row.borrado === true || String(row.borrado).toUpperCase() === 'TRUE',
       };
       if (!/^\d{4}-\d{2}-\d{2}$/.test(remote.fecha)) continue;
       if (!local) {
-        await ensureCategory(remote.categoria, remote.tipo);
+        if (remote.tipo !== 'prestamo') await ensureCategory(remote.categoria, remote.tipo);
         await putMov({ ...remote, fotoId: null, pendiente: false });
       } else if (remote.actualizado > local.actualizado && !(local.pendiente && sent.get(local.id) !== local.actualizado)) {
-        await ensureCategory(remote.categoria, remote.tipo);
+        if (remote.tipo !== 'prestamo') await ensureCategory(remote.categoria, remote.tipo);
         await putMov({ ...local, ...remote, fotoId: local.fotoId, pendiente: false });
       }
     }
@@ -580,9 +635,9 @@ function csvCell(v) {
   return /[",;\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 async function exportCsv() {
-  const head = ['fecha', 'tipo', 'monto', 'categoria', 'descripcion', 'metodo', 'comprobante', 'origen'];
+  const head = ['fecha', 'tipo', 'monto', 'categoria', 'descripcion', 'metodo', 'comprobante', 'origen', 'persona', 'devuelto'];
   const rows = activeMovs().sort((a, b) => a.fecha.localeCompare(b.fecha))
-    .map((x) => [x.fecha, x.tipo, x.monto.toFixed(2), x.categoria, x.descripcion, x.metodo, x.comprobanteUrl || (x.fotoId ? 'en el iPhone' : ''), x.origen]);
+    .map((x) => [x.fecha, x.tipo, x.monto.toFixed(2), x.categoria, x.descripcion, x.metodo, x.comprobanteUrl || (x.fotoId ? 'en el iPhone' : ''), x.origen, x.persona || '', x.devuelto || '']);
   const csv = '﻿' + [head, ...rows].map((r) => r.map(csvCell).join(',')).join('\n');
   await shareOrDownload(new Blob([csv], { type: 'text/csv' }), `gastos-${todayStr()}.csv`);
 }
@@ -643,7 +698,9 @@ function bind() {
 
   // listas de movimientos
   document.addEventListener('click', (e) => {
-    const li = e.target.closest('.mov-list li[data-id]'); if (!li) return;
+    const dev = e.target.closest('[data-devolver]');
+    if (dev) { marcarDevuelto(dev.dataset.devolver); return; }
+    const li = e.target.closest('.mov-list li[data-id], #debenList [data-id]'); if (!li) return;
     const mov = state.movs.find((x) => x.id === li.dataset.id); if (!mov) return;
     openForm(mov);
   });

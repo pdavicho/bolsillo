@@ -203,6 +203,12 @@ textarea { resize: vertical; margin-top: 6px; }
 .segmented button.active { background: var(--card); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
 .segmented button.active[data-tipo="gasto"] { color: var(--out); }
 .segmented button.active[data-tipo="ingreso"] { color: var(--in); }
+#tipoSeg { grid-template-columns: repeat(3, 1fr); }
+.segmented button.active[data-tipo="prestamo"] { color: #7c3aed; }
+.amt.prestamo { color: #7c3aed; }
+.amt.devuelto { color: var(--muted); text-decoration: line-through; }
+.btn-mini { padding: 6px 12px; border-radius: 99px; background: var(--bg); border: 1px solid var(--line); font-size: 13px; font-weight: 600; color: var(--accent); white-space: nowrap; }
+.deben-row { display: flex; align-items: center; gap: 10px; }
 .amount-input { display: flex; align-items: center; justify-content: center; gap: 4px; margin: 14px 0 8px; }
 .amount-input span { font-size: 32px; color: var(--muted); }
 .amount-input input { font-size: 42px; font-weight: 750; text-align: center; border: 0; background: transparent; width: 220px; padding: 4px; font-variant-numeric: tabular-nums; }

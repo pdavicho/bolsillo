@@ -10,7 +10,8 @@ const HOJA_CONF = 'Config';
 // Lo que la app guarda en la pestaña Config: la meta, y por mes el saldo inicial y si la meta ya se dio por cumplida
 const CLAVE_CONFIG = /^(meta_ahorro|saldo_inicial_\d{4}-\d{2}|meta_cumplida_\d{4}-\d{2})$/;
 const CABECERA = ['id', 'fecha', 'tipo', 'monto', 'categoria', 'descripcion', 'metodo',
-  'comprobante_url', 'origen', 'creado', 'actualizado', 'borrado'];
+  'comprobante_url', 'origen', 'creado', 'actualizado', 'borrado', 'persona', 'devuelto'];
+// tipo: gasto, ingreso o prestamo (dinero que prestaste; persona = a quién, devuelto = fecha en que te lo devolvió)
 const CARPETA_FOTOS = 'Bolsillo - Comprobantes';
 const CARPETA_BANDEJA = 'Bolsillo - Bandeja'; // aquí Claude deja archivos CSV con movimientos nuevos
 
@@ -153,8 +154,8 @@ function sincronizar_(req) {
   const todo = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, ancho).getValues() : [];
   const movimientos = todo.filter((f) => f[col.id]).map((f) => ({
     id: String(f[col.id]),
-    fecha: Object.prototype.toString.call(f[col.fecha]) === '[object Date]' ? Utilities.formatDate(f[col.fecha], tz, 'yyyy-MM-dd') : String(f[col.fecha]).slice(0, 10),
-    tipo: String(f[col.tipo] || 'gasto').toLowerCase().indexOf('ing') === 0 ? 'ingreso' : 'gasto',
+    fecha: fechaTexto_(f[col.fecha], tz),
+    tipo: tipo_(f[col.tipo]),
     monto: Number(f[col.monto]) || 0,
     categoria: String(f[col.categoria] || ''),
     descripcion: String(f[col.descripcion] || '').replace(/^'/, ''),
@@ -164,6 +165,8 @@ function sincronizar_(req) {
     creado: Number(f[col.creado]) || 0,
     actualizado: Number(f[col.actualizado]) || 0,
     borrado: f[col.borrado] === true || String(f[col.borrado]).toUpperCase() === 'TRUE',
+    persona: String(f[col.persona] || '').replace(/^'/, ''),
+    devuelto: fechaTexto_(f[col.devuelto], tz),
   }));
   return { ok: true, movimientos: movimientos, config: leerConfig_(ss), hora: ahora };
 }
@@ -259,17 +262,25 @@ function actualizarResumen_() {
   const datos = mov.getLastRow() > 1 ? mov.getRange(2, 1, mov.getLastRow() - 1, mov.getLastColumn()).getValues() : [];
   const cfg = leerConfig_(ss);
   const meta = cfg.meta_ahorro || 0;
-  const meses = {}, cats = {};
+  const meses = {}, cats = {}, deben = [];
+  const mesDe = (m) => meses[m] || (meses[m] = { ingresos: 0, gastos: 0, prestado: 0, devuelto: 0 });
   datos.forEach((f) => {
     const b = f[col.borrado];
     if (b === true || String(b).toUpperCase() === 'TRUE') return;
-    const fecha = f[col.fecha];
-    const mes = Object.prototype.toString.call(fecha) === '[object Date]'
-      ? Utilities.formatDate(fecha, tz, 'yyyy-MM') : String(fecha).slice(0, 7);
-    if (!/^\d{4}-\d{2}$/.test(mes)) return;
+    const fecha = fechaTexto_(f[col.fecha], tz);
+    if (!fecha) return;
+    const mes = fecha.slice(0, 7);
     const monto = Number(f[col.monto]) || 0;
-    const tipo = String(f[col.tipo] || '').toLowerCase().indexOf('ing') === 0 ? 'ingreso' : 'gasto';
-    const m = meses[mes] || (meses[mes] = { ingresos: 0, gastos: 0 });
+    const tipo = tipo_(f[col.tipo]);
+    if (tipo === 'prestamo') {
+      // Un préstamo no es gasto: baja tu saldo el mes que prestas y lo sube el mes que te devuelven
+      mesDe(mes).prestado += monto;
+      const dev = fechaTexto_(f[col.devuelto], tz);
+      if (dev) mesDe(dev.slice(0, 7)).devuelto += monto;
+      else deben.push([fecha, String(f[col.persona] || 'Sin nombre').replace(/^'/, ''), monto, String(f[col.descripcion] || '').replace(/^'/, '')]);
+      return;
+    }
+    const m = mesDe(mes);
     if (tipo === 'ingreso') m.ingresos += monto; else m.gastos += monto;
     const k = mes + '|' + tipo + '|' + String(f[col.categoria] || 'Otros').replace(/^'/, '');
     cats[k] = (cats[k] || 0) + monto;
@@ -278,22 +289,29 @@ function actualizarResumen_() {
   // Meses que solo tienen saldo inicial o meta cumplida también aparecen
   Object.keys(cfg).forEach((k) => {
     const m = k.match(/^(saldo_inicial|meta_cumplida)_(\d{4}-\d{2})$/);
-    if (m && !meses[m[2]]) meses[m[2]] = { ingresos: 0, gastos: 0 };
+    if (m) mesDe(m[2]);
   });
-  const ANCHO = 8;
+  const ANCHO = 10;
   const fila = (a) => a.concat(new Array(ANCHO - a.length).fill(''));
   const out = [fila(['Resumen de Bolsillo (lo rehace el script en cada sincronización, no lo edites)'])];
   const claves = Object.keys(meses).sort().reverse();
   if (!claves.length) out.push(fila(['Sin movimientos todavía']));
   else {
     out.push(fila([]));
-    out.push(['Mes', 'Saldo inicial', 'Ingresos', 'Gastos', 'Balance', 'Ahorro', 'Meta de ahorro', 'Falta para la meta']);
+    out.push(['Mes', 'Saldo inicial', 'Ingresos', 'Gastos', 'Prestado', 'Te devolvieron', 'Balance', 'Ahorro', 'Meta de ahorro', 'Falta para la meta']);
     claves.forEach((k) => {
       const m = meses[k], ahorro = m.ingresos - m.gastos, saldo = cfg['saldo_inicial_' + k] || 0;
       const cumplida = cfg['meta_cumplida_' + k] === 1;
-      out.push([k, r2(saldo), r2(m.ingresos), r2(m.gastos), r2(saldo + ahorro), r2(ahorro), meta || '',
+      out.push([k, r2(saldo), r2(m.ingresos), r2(m.gastos), r2(m.prestado), r2(m.devuelto),
+        r2(saldo + ahorro - m.prestado + m.devuelto), r2(ahorro), meta || '',
         cumplida ? 'cumplida' : (meta ? r2(Math.max(0, meta - ahorro)) : '')]);
     });
+    if (deben.length) {
+      out.push(fila([]));
+      out.push(fila(['Me deben', 'Persona', 'Monto', 'Descripción']));
+      deben.sort((a, b) => a[0].localeCompare(b[0])).forEach((d) => out.push(fila([d[0], seguro_(d[1]), r2(d[2]), seguro_(d[3])])));
+      out.push(fila(['Total', '', r2(deben.reduce((a, d) => a + d[2], 0))]));
+    }
     out.push(fila([]));
     out.push(fila(['Mes', 'Tipo', 'Categoría', 'Total']));
     Object.keys(cats).sort((a, b) => {
@@ -321,14 +339,17 @@ function registroRapido_(req) {
   const sh = ss.getSheetByName(HOJA_MOV);
   if (!sh) return 'No se registró: falta la pestaña Movimientos.';
   const p = interpretarFrase_(String(req.texto || ''), categoriasHoja_(ss), new Date(), tz);
-  if (!p.monto) return 'No se registró: no encontré el monto. Prueba así: 7,50 almuerzo deuna';
   const col = indices_(sh);
+  if (p.devolucion) return marcarDevuelto_(sh, col, p, tz);
+  if (!p.monto) return 'No se registró: no encontré el monto. Prueba así: 7,50 almuerzo deuna';
+  if (p.tipo === 'prestamo' && !p.persona) return 'No se registró: dime a quién le prestaste, por ejemplo: 400 préstamo Juan';
   const ancho = sh.getLastColumn();
   const ahora = Date.now();
   const id = 'atajo-' + Utilities.getUuid();
   sh.getRange(sh.getLastRow() + 1, 1, 1, ancho).setValues([filaDesde_({
     id: id, fecha: p.fecha, tipo: p.tipo, monto: p.monto, categoria: p.categoria, descripcion: p.descripcion,
     metodo: p.metodo, comprobante_url: '', origen: 'atajo', creado: ahora, actualizado: ahora, borrado: false,
+    persona: p.persona, devuelto: '',
   }, col, ancho, tz)]);
   let foto = '';
   if (req.foto && String(req.foto).length > 100) {
@@ -337,8 +358,39 @@ function registroRapido_(req) {
   }
   try { actualizarResumen_(); } catch (err) { Logger.log('Resumen: ' + err); }
   const monto = '$' + p.monto.toFixed(2).replace('.', ',');
+  if (p.tipo === 'prestamo') return 'Listo: préstamo de ' + monto + ' a ' + p.persona + ' (' + p.metodo + ')' + foto + '. Queda en "Me deben" hasta que te lo devuelva.';
   return 'Listo: ' + (p.tipo === 'ingreso' ? 'ingreso' : 'gasto') + ' de ' + monto + ' en ' + p.categoria + ' (' + p.metodo + ')' +
     (p.fecha !== Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd') ? ', ' + p.fecha : '') + foto + '.';
+}
+
+/** "Juan me devolvió 400": marca como devuelto el préstamo pendiente que corresponde. */
+function marcarDevuelto_(sh, col, p, tz) {
+  const ancho = sh.getLastColumn();
+  const datos = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, ancho).getValues() : [];
+  const quien = sinTildes_(p.persona);
+  const pend = [];
+  datos.forEach((f, i) => {
+    const b = f[col.borrado];
+    if (tipo_(f[col.tipo]) !== 'prestamo' || b === true || String(b).toUpperCase() === 'TRUE' || fechaTexto_(f[col.devuelto], tz)) return;
+    const per = sinTildes_(String(f[col.persona] || '').replace(/^'/, ''));
+    if (quien && !(per.indexOf(quien) >= 0 || quien.indexOf(per) >= 0)) return;
+    pend.push({ i: i, fecha: fechaTexto_(f[col.fecha], tz), monto: Number(f[col.monto]) || 0, persona: String(f[col.persona] || '').replace(/^'/, '') });
+  });
+  const din = (n) => '$' + n.toFixed(2).replace('.', ',');
+  if (!pend.length) return 'No registré nada: no encontré un préstamo pendiente' + (p.persona ? ' a ' + p.persona : '') + '.';
+  const personas = pend.map((x) => x.persona).filter((x, i, a) => a.indexOf(x) === i);
+  if (!p.persona && personas.length > 1) return 'No registré nada: dime quién te devolvió, por ejemplo: Juan me devolvió 400.';
+  pend.sort((a, b) => a.fecha.localeCompare(b.fecha));
+  const elegido = p.monto ? pend.find((x) => Math.abs(x.monto - p.monto) < 0.005) : pend[0];
+  if (!elegido) {
+    return 'No registré nada: ' + personas.join(', ') + ' te debe ' + pend.map((x) => din(x.monto)).join(' y ') +
+      ', no ' + din(p.monto) + '. Por ahora solo se marcan devoluciones completas.';
+  }
+  const hoy = Utilities.parseDate(p.fecha, tz, 'yyyy-MM-dd');
+  sh.getRange(elegido.i + 2, col.devuelto + 1).setValue(hoy);
+  sh.getRange(elegido.i + 2, col.actualizado + 1).setValue(Date.now());
+  try { actualizarResumen_(); } catch (err) { Logger.log('Resumen: ' + err); }
+  return 'Listo: marqué como devuelto el préstamo de ' + din(elegido.monto) + ' a ' + elegido.persona + ' (del ' + elegido.fecha + ').';
 }
 
 function categoriasHoja_(ss) {
@@ -400,7 +452,12 @@ function interpretarFrase_(texto, categorias, hoy, tz) {
     quitar.push([m.index, m.index + m[0].length]);
   }
   monto = isFinite(monto) ? Math.round(monto * 100) / 100 : 0;
-  const tipo = /\b(ingreso|me pagaron|cobre|recibi|sueldo|salario|quincena)\b/.test(n) ? 'ingreso' : 'gasto';
+  // Préstamos: "400 préstamo Juan", "le presté 50 a Ana"; devoluciones: "Juan me devolvió 400"
+  const rDev = /\b(?:me |te )?(?:devolvi\w*|devolucion(?: de)?|pagaron el prestamo|pago el prestamo)\b/.exec(n);
+  const rPres = rDev ? null : /\b(?:le |les )?(?:prestamo|preste|prestado|prestada|prestar)\b(?:\s+(?:a|para|de)\b)?/.exec(n);
+  if (rDev) quitar.push([rDev.index, rDev.index + rDev[0].length]);
+  if (rPres) quitar.push([rPres.index, rPres.index + rPres[0].length]);
+  const tipo = rPres ? 'prestamo' : (!rDev && /\b(ingreso|me pagaron|cobre|recibi|sueldo|salario|quincena)\b/.test(n)) ? 'ingreso' : 'gasto';
   let metodo = 'Transferencia';
   for (const [nombre, re] of METODOS_) {
     const r = new RegExp('(?:\\b(?:pague |pagado )?(?:con|en|por) )?(?:' + re.source + ')').exec(n);
@@ -413,8 +470,8 @@ function interpretarFrase_(texto, categorias, hoy, tz) {
   const fecha = Utilities.formatDate(new Date(hoy.getTime() - dias * 86400000), tz, 'yyyy-MM-dd');
   // Categoría: primero el nombre de una de tus categorías, luego palabras clave
   const delTipo = categorias.filter((c) => c.tipo === tipo);
-  let categoria = '';
-  const porNombre = delTipo.find((c) => n.indexOf(sinTildes_(c.nombre)) >= 0);
+  let categoria = (rPres || rDev) ? 'Préstamo' : '';
+  const porNombre = categoria ? null : delTipo.find((c) => n.indexOf(sinTildes_(c.nombre)) >= 0);
   if (porNombre) categoria = porNombre.nombre;
   if (!categoria) {
     for (const [nombre, re] of PALABRAS_CATEGORIA_) {
@@ -431,8 +488,17 @@ function interpretarFrase_(texto, categorias, hoy, tz) {
   let desc = '';
   for (let i = 0; i < t.length; i++) desc += quitar.some((q) => i >= q[0] && i < q[1]) ? ' ' : t[i];
   desc = desc.replace(/\s+/g, ' ').trim().replace(/^(pagu[eé]|gast[eé])\s+/i, '').replace(/^(de|en|por|con)\s+/i, '').replace(/\s+(de|en|por|con)$/i, '').trim();
-  desc = desc ? desc.charAt(0).toUpperCase() + desc.slice(1) : categoria;
-  return { monto: monto, tipo: tipo, metodo: metodo, fecha: fecha, categoria: categoria, descripcion: desc };
+  let persona = '';
+  if (rPres || rDev) {
+    // Lo que queda es la persona y, después de "para" o "por", el motivo
+    const partes = desc.split(/\s+(?:para|por|porque)\s+/i);
+    persona = partes.shift().replace(/^(a|al|la|el)\s+/i, '').replace(/\s+(me|te|ya)$/i, '').trim();
+    persona = persona.replace(/(^|\s)\S/g, (x) => x.toUpperCase());
+    desc = partes.join(' ').trim();
+    desc = desc ? desc.charAt(0).toUpperCase() + desc.slice(1) : (persona ? 'Préstamo a ' + persona : 'Préstamo');
+  } else desc = desc ? desc.charAt(0).toUpperCase() + desc.slice(1) : categoria;
+  return { monto: monto, tipo: tipo, metodo: metodo, fecha: fecha, categoria: categoria, descripcion: desc,
+    persona: persona, devolucion: !!rDev };
 }
 
 function texto_(s) {
@@ -500,7 +566,8 @@ function importarBandeja_() {
       existentes.add(id);
       const ahora = Date.now();
       nuevas.push(filaDesde_({
-        id: id, fecha: fecha, tipo: /^ing/i.test(v('tipo')) ? 'ingreso' : 'gasto', monto: Math.round(monto * 100) / 100,
+        id: id, fecha: fecha, tipo: tipo_(v('tipo')), monto: Math.round(monto * 100) / 100,
+        persona: v('persona'), devuelto: v('devuelto'),
         categoria: v('categoria') || 'Otros', descripcion: v('descripcion'), metodo: v('metodo') || 'Transferencia',
         comprobante_url: v('comprobante_url'), origen: 'claude', creado: ahora, actualizado: ahora, borrado: false,
       }, col, ancho, tz));
@@ -533,7 +600,7 @@ function filaDesde_(m, col, ancho, tz) {
   const fila = new Array(ancho).fill('');
   fila[col.id] = String(m.id);
   fila[col.fecha] = /^\d{4}-\d{2}-\d{2}$/.test(m.fecha) ? Utilities.parseDate(m.fecha, tz, 'yyyy-MM-dd') : m.fecha;
-  fila[col.tipo] = m.tipo === 'ingreso' ? 'ingreso' : 'gasto';
+  fila[col.tipo] = tipo_(m.tipo);
   fila[col.monto] = Number(m.monto) || 0;
   fila[col.categoria] = seguro_(m.categoria);
   fila[col.descripcion] = seguro_(m.descripcion);
@@ -543,6 +610,8 @@ function filaDesde_(m, col, ancho, tz) {
   fila[col.creado] = Number(m.creado) || Date.now();
   fila[col.actualizado] = Number(m.actualizado) || Date.now();
   fila[col.borrado] = !!m.borrado;
+  fila[col.persona] = seguro_(m.persona || '');
+  fila[col.devuelto] = /^\d{4}-\d{2}-\d{2}$/.test(m.devuelto || '') ? Utilities.parseDate(m.devuelto, tz, 'yyyy-MM-dd') : '';
   return fila;
 }
 
@@ -553,14 +622,35 @@ function seguro_(v) {
 }
 
 function indices_(sh) {
-  const cab = sh.getRange(1, 1, 1, Math.max(sh.getLastColumn(), CABECERA.length)).getValues()[0].map(String);
+  const ancho = Math.max(sh.getLastColumn(), 1);
+  const cab = sh.getRange(1, 1, 1, ancho).getValues()[0].map(String);
   const col = {};
+  let ultima = cab.length;
+  while (ultima > 0 && cab[ultima - 1] === '') ultima--;
   CABECERA.forEach((n) => {
-    const i = cab.indexOf(n);
-    if (i < 0) throw new Error('Falta la columna "' + n + '" en Movimientos');
+    let i = cab.indexOf(n);
+    if (i < 0) {
+      // Columna nueva de una versión más reciente: se agrega al final, sin tocar tus datos
+      i = ultima++;
+      sh.getRange(1, i + 1).setValue(n).setFontWeight('bold');
+      cab[i] = n;
+    }
     col[n] = i;
   });
   return col;
+}
+
+function tipo_(v) {
+  const t = sinTildes_(String(v || '')).trim();
+  if (t.indexOf('ing') === 0) return 'ingreso';
+  if (t.indexOf('prest') === 0) return 'prestamo';
+  return 'gasto';
+}
+
+function fechaTexto_(v, tz) {
+  if (Object.prototype.toString.call(v) === '[object Date]') return Utilities.formatDate(v, tz, 'yyyy-MM-dd');
+  const s = String(v || '').slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : '';
 }
 
 function salida_(obj) {
