@@ -1,6 +1,6 @@
 // Bolsillo — control de gastos personal. Todo vive en el iPhone (IndexedDB)
 // y, si lo configuras, se sincroniza con tu hoja de Google Sheets vía Apps Script.
-const VERSION = '1.3.0';
+const VERSION = '1.3.1';
 
 /* ---------- utilidades ---------- */
 const $ = (s, el = document) => el.querySelector(s);
@@ -146,17 +146,10 @@ function renderResumen() {
   $('#sumIngresos').textContent = fmt(s.ingresos);
   $('#sumGastos').textContent = fmt(s.gastos);
   const saldo = saldoInicial();
-  const mk = ym(state.y, state.m);
-  const prestado = list.filter((x) => x.tipo === 'prestamo').reduce((a, x) => a + x.monto, 0);
-  const devuelto = activeMovs().filter((x) => x.tipo === 'prestamo' && (x.devuelto || '').startsWith(mk)).reduce((a, x) => a + x.monto, 0);
-  $('#sumBalance').textContent = fmt(saldo + s.balance - prestado + devuelto);
-  const sub = [];
-  if (saldo) sub.push(`Empezaste el mes con ${fmt(saldo)}`);
-  if (prestado) sub.push(`prestaste ${fmt(prestado)}`);
-  if (devuelto) sub.push(`te devolvieron ${fmt(devuelto)}`);
-  const subTxt = sub.join(', ');
-  $('#sumSaldoIni').textContent = subTxt ? subTxt.charAt(0).toUpperCase() + subTxt.slice(1) : '';
-  $('#sumSaldoIni').classList.toggle('hidden', !sub.length);
+  // Los préstamos salen de dinero aparte: no tocan el balance del mes, solo aparecen en "Me deben"
+  $('#sumBalance').textContent = fmt(saldo + s.balance);
+  $('#sumSaldoIni').textContent = saldo ? `Empezaste el mes con ${fmt(saldo)}` : '';
+  $('#sumSaldoIni').classList.toggle('hidden', !saldo);
   renderDeben();
 
   const now = new Date();
@@ -228,7 +221,7 @@ function renderResumen() {
     </li>`;
   }).join('') : `<li class="empty">Aún no hay gastos este mes.<br>Toca <b>+</b> para registrar el primero.</li>`;
 
-  const recent = [...list].sort(byDateDesc).slice(0, 5);
+  const recent = list.filter((x) => x.tipo !== 'prestamo').sort(byDateDesc).slice(0, 5);
   $('#recentList').innerHTML = recent.length ? recent.map(movItem).join('') : '<li class="empty">Sin movimientos</li>';
 }
 
@@ -276,6 +269,7 @@ function renderMovs() {
   let list = movsOfMonth(state.y, state.m);
   const f = state.filter;
   if (f === 'gasto' || f === 'ingreso' || f === 'prestamo') list = list.filter((x) => x.tipo === f);
+  else list = list.filter((x) => x.tipo !== 'prestamo'); // los préstamos solo se ven con el filtro Préstamos
   if (f === 'sinfoto') list = list.filter((x) => x.tipo === 'gasto' && !x.fotoId && !x.comprobanteUrl);
   const q = norm(state.search);
   if (q) list = list.filter((x) => norm(`${x.descripcion} ${x.categoria} ${x.metodo} ${x.monto} ${x.persona || ''}`).includes(q));
@@ -286,7 +280,7 @@ function renderMovs() {
   const dfmt = new Intl.DateTimeFormat('es-EC', { weekday: 'long', day: 'numeric', month: 'short' });
   $('#movGroups').innerHTML = Object.entries(groups).map(([fecha, xs]) => {
     const [y, m, d] = fecha.split('-').map(Number);
-    const net = xs.reduce((a, x) => a + (x.tipo === 'ingreso' ? x.monto : -x.monto), 0);
+    const net = xs.reduce((a, x) => a + (x.tipo === 'prestamo' ? 0 : x.tipo === 'ingreso' ? x.monto : -x.monto), 0);
     return `<div class="day-head"><span>${dfmt.format(new Date(y, m - 1, d))}</span><span>${net >= 0 ? '+' : '−'}${fmt(Math.abs(net))}</span></div>
       <div class="card" style="margin-top:4px;padding:4px 14px"><ul class="mov-list">${xs.map(movItem).join('')}</ul></div>`;
   }).join('');

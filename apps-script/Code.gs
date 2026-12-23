@@ -263,7 +263,7 @@ function actualizarResumen_() {
   const cfg = leerConfig_(ss);
   const meta = cfg.meta_ahorro || 0;
   const meses = {}, cats = {}, deben = [];
-  const mesDe = (m) => meses[m] || (meses[m] = { ingresos: 0, gastos: 0, prestado: 0, devuelto: 0 });
+  const mesDe = (m) => meses[m] || (meses[m] = { ingresos: 0, gastos: 0 });
   datos.forEach((f) => {
     const b = f[col.borrado];
     if (b === true || String(b).toUpperCase() === 'TRUE') return;
@@ -273,11 +273,8 @@ function actualizarResumen_() {
     const monto = Number(f[col.monto]) || 0;
     const tipo = tipo_(f[col.tipo]);
     if (tipo === 'prestamo') {
-      // Un préstamo no es gasto: baja tu saldo el mes que prestas y lo sube el mes que te devuelven
-      mesDe(mes).prestado += monto;
-      const dev = fechaTexto_(f[col.devuelto], tz);
-      if (dev) mesDe(dev.slice(0, 7)).devuelto += monto;
-      else deben.push([fecha, String(f[col.persona] || 'Sin nombre').replace(/^'/, ''), monto, String(f[col.descripcion] || '').replace(/^'/, '')]);
+      // Los préstamos salen de dinero aparte: no cuentan en el mes, solo en "Me deben" mientras no los devuelvan
+      if (!fechaTexto_(f[col.devuelto], tz)) deben.push([fecha, String(f[col.persona] || 'Sin nombre').replace(/^'/, ''), monto, String(f[col.descripcion] || '').replace(/^'/, '')]);
       return;
     }
     const m = mesDe(mes);
@@ -291,19 +288,18 @@ function actualizarResumen_() {
     const m = k.match(/^(saldo_inicial|meta_cumplida)_(\d{4}-\d{2})$/);
     if (m) mesDe(m[2]);
   });
-  const ANCHO = 10;
+  const ANCHO = 8;
   const fila = (a) => a.concat(new Array(ANCHO - a.length).fill(''));
   const out = [fila(['Resumen de Bolsillo (lo rehace el script en cada sincronización, no lo edites)'])];
   const claves = Object.keys(meses).sort().reverse();
   if (!claves.length) out.push(fila(['Sin movimientos todavía']));
   else {
     out.push(fila([]));
-    out.push(['Mes', 'Saldo inicial', 'Ingresos', 'Gastos', 'Prestado', 'Te devolvieron', 'Balance', 'Ahorro', 'Meta de ahorro', 'Falta para la meta']);
+    out.push(['Mes', 'Saldo inicial', 'Ingresos', 'Gastos', 'Balance', 'Ahorro', 'Meta de ahorro', 'Falta para la meta']);
     claves.forEach((k) => {
       const m = meses[k], ahorro = m.ingresos - m.gastos, saldo = cfg['saldo_inicial_' + k] || 0;
       const cumplida = cfg['meta_cumplida_' + k] === 1;
-      out.push([k, r2(saldo), r2(m.ingresos), r2(m.gastos), r2(m.prestado), r2(m.devuelto),
-        r2(saldo + ahorro - m.prestado + m.devuelto), r2(ahorro), meta || '',
+      out.push([k, r2(saldo), r2(m.ingresos), r2(m.gastos), r2(saldo + ahorro), r2(ahorro), meta || '',
         cumplida ? 'cumplida' : (meta ? r2(Math.max(0, meta - ahorro)) : '')]);
     });
     if (deben.length) {
